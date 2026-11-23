@@ -94,9 +94,21 @@ def section(text, name):
     return m.group(1).strip() if m else ""
 
 
+NAME = r"[A-Z][\w'.-]+(?:\s+(?:(?:von|van|de|da|del|der|la|bin)\s+)?[A-Z][\w'.-]+){1,3}"
+LABELS = {"name", "ceo", "current", "title", "background", "since", "quote", "second", "source", "before", "after", "on", "at", "in", "earlier", "from"}
+
+
 def ceo_name(research_text):
+    """The CEO's name from research.md's CEO section; research formats vary."""
     ceo = section(research_text, "CEO")
-    m = re.search(r"(?i)\*{0,2}name:?\*{0,2}:?\s*\*{0,2}\s*([A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){0,3})", ceo)
+    for bold in re.findall(r"\*\*([^*]+)\*\*", ceo):
+        cand = re.split(r"[,(:]| is | as ", bold)[0].strip(" .")
+        if re.fullmatch(NAME, cand) and not LABELS & {w.lower() for w in cand.split()}:
+            return cand
+    m = re.search(r"(?i)name[^:\n]{0,20}:\**\s*(?-i:(%s))" % NAME, ceo)
+    if m:
+        return m.group(1).strip()
+    m = re.search(r"(%s)(?:,| is| as)[^.\n]{0,40}?(?:CEO|[Cc]hief [Ee]xecutive)" % NAME, ceo)
     return m.group(1).strip() if m else ""
 
 
@@ -186,6 +198,8 @@ def write(posting_id, ask=intern_cover.ask_claude, data=None, prof=None, ask_res
     if ask_research is None and ask is intern_cover.ask_claude:
         ask_research = intern_cover.ask_web
     rtext = intern_cover.research(p, folder, "", ask_research)
+    if not section(rtext, "CEO") and ask_research:
+        rtext = intern_cover.research(p, folder, "", ask_research, refresh=True)
     if not section(rtext, "CEO"):
         return {"error": "no CEO section in research.md for %s" % posting_id}
     sources = "\n".join([rtext, pages, prof.get("name") or "", prof.get("resume_text") or "", prof.get("cv_text") or "",
