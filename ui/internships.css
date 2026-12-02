@@ -577,3 +577,139 @@ a.jb-app-role:hover { text-decoration: underline; }
 #jobsPage .jb-s-row:has(> .jb-s-v:only-child) { grid-template-columns: 1fr; }
 #jobsPage .jb-search .jb-hint { margin: 14px 14px 0; font-size: 12px; color: var(--ap-3rd); }
 @media (max-width: 600px) { #jobsPage .jb-s-row { grid-template-columns: 1fr; gap: 2px; } }
+
+/* Mail-style split (2026-12-01): roles on the left, the chosen one on the right. */
+.jb-split { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); height: clamp(420px, calc(100vh - 300px), 2000px); overflow: hidden; }
+.jb-list { overflow-y: auto; border-right: 1px solid var(--edge-soft); padding: 6px; display: flex; flex-direction: column; gap: 1px; }
+.jb-detail { overflow-y: auto; min-width: 0; }
+.jb-li, .jb-li-group { all: unset; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; width: 100%; padding: 9px 12px; border-radius: 8px; cursor: default; }
+.jb-li-top { font-weight: 600; font-size: 13.5px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jb-li-mid { font-size: 13px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jb-li-bot { font-size: 12px; color: var(--ink-soft); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.jb-li:hover { background: var(--chip); }
+.jb-li.on { background: var(--accent); }
+.jb-li.on :is(.jb-li-top, .jb-li-mid, .jb-li-bot) { color: #fff; }
+.jb-li:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.jb-li.done:not(.on) { opacity: 0.55; }
+.jb-li.soon:not(.on) .jb-li-bot { color: #d93d47; }
+.jb-li-group { flex-direction: row; font-size: 12px; font-weight: 600; color: var(--ink-soft); padding: 12px 12px 6px; }
+.jb-li-group::before { content: "\203A"; display: inline-block; width: 12px; transition: transform 150ms; }
+.jb-li-group.open::before { transform: rotate(90deg); }
+@media (max-width: 720px) {
+  .jb-split { grid-template-columns: 1fr; height: auto; }
+  .jb-list { max-height: 280px; border-right: 0; border-bottom: 1px solid var(--edge-soft); }
+}
+
+/* ── Opportunities: kinds, sections, "More" (2026-12-01) ───────────────── */
+#jobsPage .jb-more-wrap { position: relative; display: inline-flex; padding: 0 !important; }
+#jobsPage .jb-more-wrap > .jb-more { all: unset; box-sizing: border-box; min-height: 28px; padding: 4px 12px; border-radius: 8px;
+  font: 500 13px/1.2 inherit; color: var(--ink-soft); cursor: default; display: inline-flex; align-items: center; gap: 4px; }
+#jobsPage .jb-more-wrap > .jb-more::after { content: ""; width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg); margin-left: 4px; opacity: .7; }
+#jobsPage .jb-more-wrap > .jb-more:hover, #jobsPage .jb-more-wrap.on > .jb-more { color: var(--ink); }
+#jobsPage .jb-more-wrap.on > .jb-more { font-weight: 600; }
+#jobsPage .jb-more-menu { position: fixed; z-index: 60; min-width: 160px; padding: 5px;
+  display: flex; flex-direction: column; gap: 1px; border-radius: 12px;
+  background: var(--g-fill, var(--card)); border: 0.5px solid var(--g-edge, var(--edge-soft));
+  box-shadow: 0 12px 32px rgba(0,0,0,.22); -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6); }
+#jobsPage .jb-more-menu[hidden] { display: none; }
+#jobsPage .jb-more-menu > button:not(#_) { all: unset; box-sizing: border-box; padding: 6px 10px; border-radius: 7px; font: 500 13px/1.3 inherit;
+  color: var(--ink); cursor: default; display: flex; justify-content: space-between; }
+#jobsPage .jb-more-menu > button:not(#_):hover { background: var(--f-hover, var(--chip)); }
+#jobsPage .jb-more-menu > button.on:not(#_) { background: var(--f-sel, var(--chip)); font-weight: 600; }
+
+/* kind chips: a quiet second row, text only, the chosen one filled */
+#jobsPage .jb-kinds { display: flex; flex-wrap: wrap; gap: 4px; margin: -4px 0 14px; }
+#jobsPage .jb-kinds > button { all: unset; box-sizing: border-box; display: inline-flex; align-items: baseline; gap: 6px; height: 26px; padding: 4px 10px;
+  border-radius: 13px; font: 500 12.5px/1.4 inherit; color: var(--ink-soft); cursor: default; }
+#jobsPage .jb-kinds > button > span { font-size: 11.5px; color: var(--ink-faint, var(--ink-soft)); font-variant-numeric: tabular-nums; }
+#jobsPage .jb-kinds > button:hover { color: var(--ink); background: var(--f-hover, var(--chip)); }
+#jobsPage .jb-kinds > button.on { color: var(--ink); background: var(--f-sel, var(--chip)); box-shadow: var(--f-sel-shadow, none); font-weight: 600; }
+#jobsPage .jb-kinds > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* section headers in the list */
+#jobsPage .jb-li-sec { display: flex; justify-content: space-between; align-items: baseline; padding: 14px 12px 4px; font-size: 11px; font-weight: 650;
+  letter-spacing: .06em; text-transform: uppercase; color: var(--ink-soft); }
+#jobsPage .jb-li-sec:first-child { padding-top: 6px; }
+#jobsPage .jb-li-sec > span { font-weight: 500; letter-spacing: 0; color: var(--ink-faint, var(--ink-soft)); }
+#jobsPage .jb-table td.jb-kind { font-size: 12px; color: var(--ink-soft); white-space: nowrap; }
+#jobsPage #jbStats:not(#_):not(#__) { display: none !important; }
+#jobsPage .jb-head:not(#_) { margin-bottom: 14px !important; align-items: flex-end; }
+#jobsPage #jbNav > .jb-more-wrap:not(#_):not(#__) { padding: 0 !important; min-height: 0 !important; }
+#jobsPage .jb-more-menu:not(#_) { background: rgba(255,255,255,0.94); }
+html[data-theme="dark"] #jobsPage .jb-more-menu:not(#_) { background: rgba(32,32,40,0.94); }
+
+/* ── Opportunities: kind menu on the tab row (2026-12-01) ─────────────── */
+.jb-navrow { display: flex; align-items: center; gap: 12px; min-width: 0; margin-bottom: 16px; }
+.jb-navrow > #jbNav:not(#_) { flex: 0 1 auto; min-width: 0; margin-bottom: 0 !important; }
+.jb-kindpick { position: relative; flex: none; display: inline-flex; align-items: center; }
+.jb-kindpick[hidden] { display: none; }
+.jb-kindpick .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.jb-kindpick select {
+  -webkit-appearance: none; appearance: none; cursor: pointer;
+  font: 500 13px/1.2 inherit; color: var(--ink); background: transparent;
+  border: 0.5px solid var(--f-line, var(--line)); border-radius: 8px;
+  padding: 6px 28px 6px 11px; min-height: 34px;
+}
+.jb-kindpick select:hover { background: var(--f-hover, var(--chip)); }
+.jb-kindpick select:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.jb-kindpick::after { content: ""; position: absolute; right: 11px; top: 50%; width: 6px; height: 6px; margin-top: -5px;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; color: var(--ink-soft); }
+
+
+/* ── Opportunities: Overview tab (2026-12-01, "dashboard vibe") ─────────
+   Three frosted panels: a two-week deadline calendar across the top, then
+   pipeline + best matches, then needs you + where. Hairlines inside. */
+.ov { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.ov-panel { background: var(--g-fill, rgba(255,255,255,.05)); border: 0.5px solid var(--g-edge, rgba(255,255,255,.1));
+  box-shadow: var(--g-shine, none), var(--g-drop, none); border-radius: 20px; padding: 18px 20px; min-width: 0; }
+.ov-cal { grid-column: 1 / -1; }
+.ov-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ov-lbl { display: block; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ap-3rd, rgba(235,235,245,.5)); }
+.ov-gap { margin: 22px 0 4px; }
+.ov-key { display: flex; gap: 6px; }
+.ov-key .ov-chip { cursor: default; margin: 0; }
+.ov-days { display: grid; grid-template-columns: repeat(14, minmax(0, 1fr)); gap: 6px; margin-top: 14px; }
+.ov-day { border-radius: 10px; padding: 8px 6px 10px; min-height: 104px; background: var(--f-hover, rgba(255,255,255,.04)); min-width: 0; }
+.ov-day.wkend { background: transparent; }
+.ov-day.today { background: var(--f-sel, rgba(255,255,255,.12)); box-shadow: var(--f-sel-shadow, none); }
+.ov-day b { display: block; font-size: 11px; font-weight: 600; color: var(--ap-3rd, rgba(235,235,245,.5)); }
+.ov-n { display: block; font-size: 15px; font-weight: 600; margin-bottom: 6px; font-variant-numeric: tabular-nums; }
+.ov-chip { all: unset; box-sizing: border-box; display: block; max-width: 100%; margin-top: 3px; padding: 3px 6px; border-radius: 6px;
+  font-size: 10.5px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.ov-key .ov-chip { display: inline-block; }
+.ov-chip.k-internship { background: color-mix(in srgb, var(--ap-blue, #0a84ff) 22%, transparent); color: var(--accent-text, #a9cdff); }
+.ov-chip.k-job { background: var(--f-hover, rgba(255,255,255,.07)); color: var(--ap-2nd, rgba(235,235,245,.65)); }
+.ov-chip.k-other { background: color-mix(in srgb, var(--f-purple, #bf5af2) 22%, transparent); color: color-mix(in srgb, var(--f-purple, #bf5af2) 60%, var(--ap-label, #fff)); }
+button.ov-chip:hover { filter: brightness(1.25); }
+.ov-more { display: block; margin-top: 4px; font-size: 10.5px; color: var(--ap-3rd, rgba(235,235,245,.5)); }
+.ov-funnel { display: flex; margin: 14px 0 0; }
+.ov-stage { all: unset; cursor: pointer; flex: 1; padding: 0 14px; border-left: 1px solid var(--f-line, rgba(255,255,255,.07)); }
+.ov-stage:first-child { border-left: 0; padding-left: 0; }
+.ov-stage:hover .ov-sub { color: var(--accent-text, #a9b1ff); }
+.ov-big { display: block; font-size: 34px; font-weight: 700; letter-spacing: -.03em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.ov-stage.zero .ov-big { color: var(--ap-3rd, rgba(235,235,245,.4)); }
+.ov-sub { display: block; font-size: 12.5px; color: var(--ap-2nd, rgba(235,235,245,.65)); }
+.ov-bar { height: 6px; border-radius: 3px; background: var(--f-hover, rgba(255,255,255,.07)); margin-top: 14px; overflow: hidden; }
+.ov-bar > span { display: block; height: 100%; border-radius: 3px; background: linear-gradient(90deg, var(--ap-blue, #0a84ff), var(--f-purple, #bf5af2)); }
+.ov-note { margin-top: 8px; font-size: 12.5px; color: var(--ap-2nd, rgba(235,235,245,.65)); }
+.ov-row { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%;
+  padding: 9px 0; border-top: 1px solid var(--f-line, rgba(255,255,255,.07)); cursor: pointer; }
+.ov-lbl + .ov-row, .ov-head + .ov-row { border-top: 0; }
+.ov-row.ov-static { cursor: default; }
+.ov-row:not(.ov-static):hover .ov-t { color: var(--accent-text, #a9b1ff); }
+.ov-l { display: flex; flex-direction: column; min-width: 0; }
+.ov-t { font-weight: 600; font-size: 13px; }
+.ov-s { font-size: 12.5px; color: var(--ap-2nd, rgba(235,235,245,.65)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ov-ask .ov-s { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.ov-fit { margin-left: 6px; padding: 1px 7px; border-radius: 6px; font-size: 11px; font-weight: 500; background: var(--f-hover, rgba(255,255,255,.08)); color: var(--ap-2nd, rgba(235,235,245,.7)); }
+.ov-when { flex: none; font-size: 12.5px; color: var(--ap-2nd, rgba(235,235,245,.65)); font-variant-numeric: tabular-nums; }
+.ov-when.hot { color: var(--f-hot, #ff6961); }
+.ov-link { all: unset; cursor: pointer; font-size: 12.5px; color: var(--accent-text, #a9b1ff); }
+.ov-link:hover { text-decoration: underline; }
+.ov-empty { padding: 10px 0 2px; font-size: 12.5px; color: var(--ap-3rd, rgba(235,235,245,.5)); }
+@media (max-width: 900px) {
+  .ov { grid-template-columns: 1fr; }
+  .ov-days { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+}
+.ov-day.today b { color: inherit; opacity: .8; }

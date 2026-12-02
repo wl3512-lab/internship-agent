@@ -39,6 +39,15 @@ FIELD_WORDS = {
     "games": "Games",
 }
 ACTIVE = ("new", "needs_info", "ready")
+# How each kind reads in "Looking for". Internships lead and are always there;
+# the others appear when the programs list covers them or something of that
+# kind is live, so the line says what the agent really hunts for.
+KIND_LINES = (
+    ("ambassador", "Campus ambassador and student programs"),
+    ("mentorship", "Mentorships, fellowships and residencies"),
+    ("club", "Clubs looking for designers"),
+    ("competition", "Competitions, grants and open calls"),
+)
 TERM_RX = re.compile(r"\b(Spring|Summer|Fall|Autumn|Winter)\s*[-'’]?\s*(20\d\d)\b", re.I)
 CAMPUS_RX = re.compile(r"on[- ]campus|student employment", re.I)
 BLOCKED_RX = {
@@ -94,10 +103,21 @@ def build(profile=None, data=None, watch=None, today=None):
     postings = data.get("postings") or []
     live = [p for p in postings if p.get("status") in ACTIVE]
 
-    campus = [p for p in live if CAMPUS_RX.search(str(p.get("company") or ""))]
+    campus = [p for p in live if internships.kind_of(p) in internships.JOB_KINDS
+              and CAMPUS_RX.search(str(p.get("company") or ""))]
     kinds = ["Internships and co-ops"]
     if campus:
         kinds.append("Part-time jobs on campus (%d live)" % len(campus))
+    try:
+        import opportunities
+        listed = opportunities.load_programs(profile)
+    except Exception:  # noqa: BLE001  - a broken programs file must not cost the summary
+        listed = []
+    covered = set(e.get("kind") for e in listed)
+    by_kind = collections.Counter(internships.kind_of(p) for p in live)
+    for kind, line in KIND_LINES:
+        if kind in covered or by_kind[kind]:
+            kinds.append(line + (" (%d live)" % by_kind[kind] if by_kind[kind] else ""))
 
     fields = [FIELD_WORDS.get(f, f.capitalize()) for f in (profile.get("fields") or [])]
     found = collections.Counter(f for p in live for f in (p.get("fields") or []))
@@ -121,6 +141,12 @@ def build(profile=None, data=None, watch=None, today=None):
 
     sources = ["%d companies on your watchlist" % len(watch) if isinstance(watch, list) else "your watchlist"]
     sources.append("Handshake and LinkedIn alert emails")
+    pages = [e for e in listed if e.get("detect") in ("page", "manual")]
+    if pages:
+        sources.append("%d program, mentorship and competition pages on a checked list" % len(pages))
+    for e in listed:
+        if e.get("detect") in ("engage", "wordpress"):
+            sources.append(e.get("name") or e.get("url") or e.get("id"))
 
     return {
         "generated_at": (today or datetime.datetime.now(datetime.timezone.utc)).isoformat(timespec="seconds"),

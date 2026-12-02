@@ -387,7 +387,7 @@ class TestReport(unittest.TestCase):
         path = tempfile.mktemp(suffix=".json")
         try:
             text = report.build(internships.load(path), path)
-            self.assertIn("Internships", text)
+            self.assertIn("# Opportunities", text)
             self.assertIn("Nothing sent yet", text)
         finally:
             if os.path.exists(path):

@@ -88,6 +88,14 @@ and they have to read every one.
 
 ### 4. Prepare one
 
+Check the posting's `kind` first. An `internship` or `job` gets everything
+below. An `ambassador` program, `mentorship` or `competition` is a form, not
+a job application: skip the résumé tailoring and write what the brief's "What
+to produce" section lists (answers to the form's own questions, a short
+research note; for a competition, never the entry itself). A `club` needs
+nothing: the scout already wrote its one-line pitch, and the queue leaves
+clubs out.
+
 ```bash
 python3 "$S/intern_tailor.py" brief <posting-id>
 ```

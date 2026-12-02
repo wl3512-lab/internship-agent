@@ -66,7 +66,137 @@
 
   var API = "http://127.0.0.1:8765";
   var state = { postings: [], asks: [], runs: [], notes: [], profile: {}, places: [] };
-  var view = { filter: "active", loc: "all", tab: "needs" };
+  var view = { filter: "active", loc: "all", tab: "overview", sel: {}, closedOpen: false, kind: "all", more: false };
+
+  /* ── What kind of thing it is (2026-12-01) ─────────────────────────────
+     The page holds more than internships: student jobs, ambassador programs,
+     mentorships and fellowships, competitions and grants, clubs. A posting's
+     own `kind` wins (the scout or a source can set it); otherwise it is read
+     off the role and company. Order here is the order of the sections. */
+  var KINDS = [
+    ["internship", "Internships"],
+    ["job",        "Student jobs"],
+    ["ambassador", "Ambassador programs"],
+    ["mentorship", "Mentorships & fellowships"],
+    ["competition","Competitions & grants"],
+    ["club",       "Clubs"]
+  ];
+  var KIND_RANK = {};
+  KINDS.forEach(function (k, i) { KIND_RANK[k[0]] = i; });
+  function kindOf(p) {
+    if (!p) return "internship";
+    if (p.kind && KIND_RANK[p.kind] != null) return p.kind;
+    if (p.__kind) return p.__kind;
+    var r = (p.role || "").toLowerCase(), c = (p.company || "").toLowerCase();
+    var k;
+    if (/ambassador|campus rep(resentative)?\b|student (rep|partner)\b/.test(r)) k = "ambassador";
+    else if (/mentorship|mentee|fellowship|residency|scholars program/.test(r)) k = "mentorship";
+    else if (!/intern/.test(r) && /competition|challenge|hackathon|contest|prize|award|grant|open call|call for (entries|submissions)/.test(r)) k = "competition";
+    else if (/\bclub\b|student organi[sz]ation/.test(r + " " + c)) k = "club";
+    else if (/intern|co-?op\b|apprentice|placement|summer analyst/.test(r)) k = "internship";
+    else if (/on[- ]campus|student employment|nyu /.test(c) ||
+             /assistant|grader|part[- ]time|work[- ]study|student|freelance|usher|front of house|\bstaff\b|coordinator|creator|tutor|\bally\b|peer mentor/.test(r)) k = "job";
+    else k = "internship";
+    try { Object.defineProperty(p, "__kind", { value: k, enumerable: false, configurable: true }); } catch (e) {}
+    return k;
+  }
+  function kindLabel(k) { return (KINDS[KIND_RANK[k]] || KINDS[0])[1]; }
+  /* Keep only the chosen kind; under "All", order by kind so the list reads in
+     sections (sort is stable, so each section keeps its own order). */
+  function byKind(items, postOf) {
+    postOf = postOf || function (x) { return x; };
+    if (view.kind !== "all") return items.filter(function (x) { return kindOf(postOf(x)) === view.kind; });
+    return items.slice().sort(function (a, b) { return KIND_RANK[kindOf(postOf(a))] - KIND_RANK[kindOf(postOf(b))]; });
+  }
+
+  /* ── Mail-style split (2026-12-01) ─────────────────────────────────────
+     Needs you, Ready to send and Applied are a list of roles on the left
+     and the chosen one in full on the right, like Mail. Picking a row only
+     swaps the right side, so the list keeps its scroll. Up/down arrows move
+     through the list. groups: [{ label, items, open, toggle }] adds folded
+     sections (answered questions, closed postings) under the main list. */
+  function split(tab, items, groups, rowFn, detailFn, emptyText, sectionOf) {
+    var box = el("div", "jb-split");
+    var list = el("div", "jb-list");
+    list.setAttribute("role", "listbox");
+    list.setAttribute("aria-label", "Roles");
+    var detail = el("div", "jb-detail");
+    var all = items.slice();
+    (groups || []).forEach(function (g) { if (g.open) all = all.concat(g.items); });
+    var ids = all.map(function (x) { return x.id; });
+    if (ids.indexOf(view.sel[tab]) < 0) view.sel[tab] = ids[0];
+    var rows = {};
+    function pick(id, focus) {
+      view.sel[tab] = id;
+      Object.keys(rows).forEach(function (k) {
+        rows[k].classList.toggle("on", k === id);
+        rows[k].setAttribute("aria-selected", String(k === id));
+      });
+      detail.innerHTML = "";
+      var x = all.filter(function (y) { return y.id === id; })[0];
+      if (x) detail.appendChild(detailFn(x));
+      detail.scrollTop = 0;
+      if (focus && rows[id]) rows[id].focus();
+    }
+    function addRow(x, host) {
+      var r = el("button", "jb-li");
+      r.type = "button";
+      r.setAttribute("role", "option");
+      rowFn(x, r);
+      r.addEventListener("click", function () { pick(x.id); });
+      rows[x.id] = r;
+      host.appendChild(r);
+    }
+    if (!items.length) list.appendChild(el("p", "jb-empty", emptyText));
+    var lastSec = null;
+    items.forEach(function (x) {
+      if (sectionOf && view.kind === "all") {
+        var s = sectionOf(x);
+        if (s !== lastSec) {
+          var n = items.filter(function (y) { return sectionOf(y) === s; }).length;
+          var h = el("div", "jb-li-sec", s);
+          h.appendChild(el("span", null, String(n)));
+          list.appendChild(h);
+          lastSec = s;
+        }
+      }
+      addRow(x, list);
+    });
+    (groups || []).forEach(function (g) {
+      if (!g.items.length) return;
+      var t = el("button", "jb-li-group" + (g.open ? " open" : ""), g.label + " (" + g.items.length + ")");
+      t.type = "button";
+      t.setAttribute("aria-expanded", String(!!g.open));
+      t.addEventListener("click", g.toggle);
+      list.appendChild(t);
+      if (g.open) g.items.forEach(function (x) { addRow(x, list); });
+    });
+    list.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      var i = ids.indexOf(view.sel[tab]);
+      var j = Math.max(0, Math.min(ids.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+      if (j !== i) { e.preventDefault(); pick(ids[j], true); }
+    });
+    box.appendChild(list);
+    box.appendChild(detail);
+    if (view.sel[tab]) pick(view.sel[tab]);
+    else detail.appendChild(el("p", "jb-empty", emptyText));
+    return box;
+  }
+  function liText(r, top, mid, bottom) {
+    r.appendChild(el("span", "jb-li-top", top || ""));
+    r.appendChild(el("span", "jb-li-mid", mid || ""));
+    if (bottom) r.appendChild(el("span", "jb-li-bot", bottom));
+  }
+  /* A ready posting whose deadline has passed is not ready any more. */
+  /* Closed by its deadline, or by its own page: the scout re-reads a
+     program's page every run and records page_state "closed" on it rather
+     than deleting anything. */
+  function isClosed(p) {
+    if (p.page_state === "closed") return true;
+    var n = p.deadline ? daysLeft(p.deadline) : null; return n != null && n < 0;
+  }
+  function openReady() { return state.postings.filter(function (p) { return p.status === "ready" && !isClosed(p); }); }
 
   function el(tag, cls, txt) {
     var n = document.createElement(tag);
@@ -127,9 +257,17 @@
      from somewhere that is not her, and javascript: in an href is one click. */
   function safeUrl(u) { return (typeof u === "string" && /^https:\/\//i.test(u)) ? u : null; }
 
+  /* A deadline is usually a bare date ("2027-03-11"), and new Date() reads a
+     bare date as midnight UTC, which in New York is the evening before: the
+     page showed Mar 10 for a Mar 11 deadline, and on the last day daysLeft
+     said -1 and moved the posting into Closed. A bare date is a local day. */
+  function parseDay(v) {
+    var m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(String(v).trim());
+    return m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(v);
+  }
   function fmtDate(v) {
     if (!v) return "–";
-    var d = new Date(v);
+    var d = parseDay(v);
     return isNaN(+d) ? String(v) : d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
   }
   function fmtWhen(v) {
@@ -139,7 +277,7 @@
   }
   function daysLeft(v) {
     if (!v) return null;
-    var d = new Date(v); if (isNaN(+d)) return null;
+    var d = parseDay(v); if (isNaN(+d)) return null;
     var t = new Date(); t.setHours(0, 0, 0, 0);
     return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - t) / 86400000);
   }
@@ -217,21 +355,18 @@
   }
 
   function paneNeeds() {
-    var box = el("div", "jb-cards");
-    var open = state.asks.filter(function (a) { return a.status !== "answered"; });
-    var done = state.asks.filter(function (a) { return a.status === "answered"; });
-    if (!open.length) box.appendChild(el("p", "jb-empty", "Nothing needs you right now."));
-    open.forEach(function (a) { box.appendChild(askCard(a, false)); });
-    if (done.length) {
-      var d = el("details", "jb-details");
-      var sum = el("summary", null, done.length + " answered");
-      d.appendChild(sum);
-      var inner = el("div", "jb-cards");
-      done.forEach(function (a) { inner.appendChild(askCard(a, true)); });
-      d.appendChild(inner);
-      box.appendChild(d);
-    }
-    return box;
+    function postOf(a) { return a.posting_id ? byId(a.posting_id) : null; }
+    var open = byKind(state.asks.filter(function (a) { return a.status !== "answered"; }), postOf);
+    var done = byKind(state.asks.filter(function (a) { return a.status === "answered"; }), postOf);
+    return split("needs", open, [{
+      label: "Answered", items: done, open: view.doneOpen,
+      toggle: function () { view.doneOpen = !view.doneOpen; render(); }
+    }], function (a, r) {
+      var p = a.posting_id ? byId(a.posting_id) : null;
+      liText(r, p ? p.company : "General", p ? p.role : "", a.question);
+      if (a.status === "answered") r.classList.add("done");
+    }, function (a) { return askCard(a, a.status === "answered"); }, "Nothing needs you right now.",
+    function (a) { return kindLabel(kindOf(postOf(a))); });
   }
 
   // ── Ready to submit ──────────────────────────────────────────────────
@@ -239,10 +374,12 @@
      the fields she still has to touch, then anything that went wrong. */
   function fillReport(p, f) {
     var box = el("div", "jb-fill");
-    var n = (f.done || []).length;
+    /* Older fills wrote done/left as one sentence instead of a list. */
+    function asList(v) { return Array.isArray(v) ? v : v ? [typeof v === "string" ? { label: v } : v] : []; }
+    var n = asList(f.done).length;
     box.appendChild(el("p", "jb-why", "Filled " + n + " field" + (n === 1 ? "" : "s") +
       " and attached your tailored résumé. Read it over in Chrome, then submit it yourself."));
-    var left = f.left || [];
+    var left = asList(f.left);
     if (left.length) {
       box.appendChild(el("p", "jb-fill-h", "Still yours to do (" + left.length + ")"));
       var ul = el("ul", "jb-mats");
@@ -255,14 +392,15 @@
       });
       box.appendChild(ul);
     }
-    (f.problems || []).forEach(function (t) { box.appendChild(el("p", "jb-flag", "Check: " + t)); });
+    asList(f.problems).forEach(function (t) { if (t && t.label) t = t.label; box.appendChild(el("p", "jb-flag", "Check: " + t)); });
     return box;
   }
 
   var fillTimer = null;
   function anyFilling() {
     return state.postings.some(function (p) {
-      return p.fill && (p.fill.state === "queued" || p.fill.state === "running");
+      return (p.fill && (p.fill.state === "queued" || p.fill.state === "running")) ||
+             (p.tailor && (p.tailor.state === "queued" || p.tailor.state === "running"));
     });
   }
   function watchFills() {
@@ -278,15 +416,30 @@
   // reopening the page mid-fill picks the progress back up
   watchFills.maybe = function () { if (anyFilling()) watchFills(); };
 
+  function dueText(p) {
+    if (!p.deadline) return "";
+    var n = daysLeft(p.deadline);
+    return n === 0 ? "Due today" : n === 1 ? "Due tomorrow"
+      : n != null && n < 0 ? "Closed " + fmtDate(p.deadline) : "Due " + fmtDate(p.deadline);
+  }
   function paneReady() {
-    var box = el("div", "jb-cards");
-    var list = state.postings.filter(function (p) { return p.status === "ready"; })
-      .sort(function (a, b) { return (a.deadline || "9999").localeCompare(b.deadline || "9999"); });
-    if (!list.length) {
-      box.appendChild(el("p", "jb-empty", "Nothing waiting. Anything you mark Ready shows up here."));
-      return box;
-    }
-    list.forEach(function (p) {
+    function byDue(a, b) { return (a.deadline || "9999").localeCompare(b.deadline || "9999"); }
+    var list = byKind(openReady().sort(byDue));
+    var closed = byKind(state.postings.filter(function (p) { return p.status === "ready" && isClosed(p); }).sort(byDue).reverse());
+    return split("ready", list, [{
+      label: "Closed", items: closed, open: view.closedOpen,
+      toggle: function () { view.closedOpen = !view.closedOpen; render(); }
+    }], function (p, r) {
+      liText(r, p.company, p.role, [locLabel(p.location_group), p.fit != null ? "fit " + p.fit : "", dueText(p)].filter(Boolean).join(" \u00b7 "));
+      var n = p.deadline ? daysLeft(p.deadline) : null;
+      if (n != null && n >= 0 && n <= 3) r.classList.add("soon");
+      if (isClosed(p)) r.classList.add("done");
+    }, readyDetail, "Nothing waiting. Anything you mark Ready shows up here.",
+    function (p) { return kindLabel(kindOf(p)); });
+  }
+  function readyDetail(p) {
+    {
+      var box = el("div", "jb-cards");
       var card = el("div", "jb-card");
       var meta = el("div", "jb-meta");
       meta.appendChild(pill(p.status));
@@ -303,11 +456,22 @@
       card.appendChild(meta);
 
       var role = el("p", "jb-role", p.role || "");
-      role.appendChild(el("span", "jb-co", " · " + (p.company || "")));
+      role.appendChild(el("span", "jb-co", [p.company, p.location || locLabel(p.location_group),
+        p.fit != null ? "fit " + p.fit : "", dueText(p)].filter(Boolean).join(" \u00b7 ")));
       card.appendChild(role);
 
       if (p.fit_reasons) card.appendChild(el("p", "jb-why", p.fit_reasons));
       if (p.eligibility_note) card.appendChild(el("p", "jb-flag", p.eligibility_note));
+      /* Programs, mentorships, competitions and clubs are not job forms: no
+         form filler, and for a program the line on its page that said it
+         was open (or now says closed), so the call can be checked. */
+      var kd = kindOf(p), jobLike = kd === "internship" || kd === "job";
+      if (p.page_state === "closed") {
+        card.appendChild(el("p", "jb-flag", "Their page now says it’s closed" +
+          (p.evidence ? ": “" + p.evidence + "”" : ".")));
+      } else if (!jobLike && p.evidence) {
+        card.appendChild(el("p", "jb-why", "Their page says: “" + p.evidence + "”"));
+      }
 
       if (Array.isArray(p.materials) && p.materials.length) {
         var ul = el("ul", "jb-mats");
@@ -347,13 +511,45 @@
         var st = el("p", "jb-why", (f.step || "Working") + "… a Chrome window will open with the form.");
         st.setAttribute("aria-live", "polite");
         card.appendChild(st);
-      } else if (f.state === "error") card.appendChild(el("p", "jb-flag", "Couldn't finish: " + (f.message || "unknown error")));
+      } else if (f.state === "error" && jobLike) card.appendChild(el("p", "jb-flag", "Couldn't finish: " + (f.message || "unknown error")));
       else if (p.how_to_apply) card.appendChild(el("p", "jb-why", p.how_to_apply));
 
+      /* Tailor résumé + cover letter (2026-12-01: "ill fill them out myself,
+         but i js want a button to give me tailored resume and tailored cv").
+         Résumé reordered for this role; the letter researches the company,
+         its CEO and LinkedIn first and ties why-join to one of her projects,
+         one not on the résumé when it fits. The PDFs land in the list above. */
+      var tl = p.tailor || {};
+      var tBusy = tl.state === "queued" || tl.state === "running";
+      if (tBusy) {
+        var ts = el("p", "jb-why", (tl.step || "Working") + "\u2026 this takes a few minutes; the files appear above when done.");
+        ts.setAttribute("aria-live", "polite");
+        card.appendChild(ts);
+      } else if (tl.state === "error") card.appendChild(el("p", "jb-flag", "Tailoring stopped: " + (tl.message || "unknown error")));
+      else if (tl.state === "done" && tl.message) card.appendChild(el("p", "jb-flag", tl.message));
+
       var row = el("div", "jb-row");
+      var tailorBtn = el("button", "jb-btn" + (tl.state === "done" ? "" : " primary"),
+        tBusy ? "Tailoring\u2026" : tl.state === "done" ? "Tailor again" : "Tailor r\u00e9sum\u00e9 + cover letter");
+      tailorBtn.type = "button";
+      tailorBtn.disabled = tBusy;
+      tailorBtn.title = "R\u00e9sum\u00e9 reordered for this role, and a cover letter built on research into the company, its CEO and LinkedIn";
+      tailorBtn.addEventListener("click", function () {
+        tailorBtn.disabled = true; tailorBtn.textContent = "Tailoring\u2026";
+        fetch(API + "/internships/tailor", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: p.id })
+        }).then(function (r) { if (r.status === 404) throw new Error("old"); return r.json(); })
+          .then(function (j) { if (adopt(j)) { cache(); render(); } watchFills(); })
+          .catch(function (e) {
+            tailorBtn.disabled = false;
+            tailorBtn.textContent = e.message === "old" ? "Quit and reopen Today, then try again" : "Can't reach the planner server";
+          });
+      });
+      if (jobLike) row.appendChild(tailorBtn);
       /* Fills the form in a visible Chrome window and stops at the submit
          button. Submitting stays hers: the form carries statements she signs. */
-      var fillBtn = el("button", "jb-btn" + (f.state === "filled" ? "" : " primary"),
+      var fillBtn = el("button", "jb-btn",
         busy ? "Filling…" : f.state === "filled" ? "Fill again" : f.state === "error" ? "Try again" : "Fill it for me");
       fillBtn.type = "button";
       fillBtn.disabled = busy;
@@ -366,7 +562,30 @@
           .then(function (j) { if (adopt(j)) { cache(); render(); } watchFills(); })
           .catch(function () { fillBtn.disabled = false; fillBtn.textContent = "Can't reach the planner server"; });
       });
-      row.appendChild(fillBtn);
+      if (jobLike) row.appendChild(fillBtn);
+      /* A club gets its one-line introduction, written by the scout from
+         the user's profile, ready to paste into a message to the officers. */
+      if (kd === "club" && p.pitch) {
+        var copy = el("button", "jb-btn primary", "Copy intro");
+        copy.type = "button";
+        copy.addEventListener("click", function () {
+          function done(ok) {
+            copy.textContent = ok ? "Copied" : "Select the line above to copy";
+            setTimeout(function () { copy.textContent = "Copy intro"; }, 1800);
+          }
+          function legacy() {
+            var t = document.createElement("textarea");
+            t.value = p.pitch; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+            document.body.appendChild(t); t.select();
+            var ok = false; try { ok = document.execCommand("copy"); } catch (e) {}
+            t.remove(); done(ok);
+          }
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(p.pitch).then(function () { done(true); }, legacy);
+          } else legacy();
+        });
+        row.appendChild(copy);
+      }
       if (f.state === "filled") {
         var show = el("button", "jb-btn primary", "Show me the form");
         show.type = "button";
@@ -382,11 +601,11 @@
       }
       var apply = safeUrl(p.apply_url || p.url);
       if (apply) {
-        var a = el("a", "jb-btn", "Open posting");
+        var a = el("a", "jb-btn", kd === "club" ? "Open club page" : jobLike ? "Open posting" : "Open page");
         a.href = apply; a.target = "_blank"; a.rel = "noopener noreferrer";
         row.appendChild(a);
       }
-      var sent = el("button", "jb-btn primary", "I submitted it");
+      var sent = el("button", "jb-btn primary", kd === "club" ? "I reached out" : "I submitted it");
       sent.type = "button";
       sent.addEventListener("click", function () {
         patch("postings", p.id, { status: "submitted", submitted_at: new Date().toISOString() });
@@ -398,7 +617,7 @@
       row.appendChild(sent); row.appendChild(skip);
       card.appendChild(row);
       box.appendChild(card);
-    });
+    }
     return box;
   }
 
@@ -499,6 +718,7 @@
     if (view.loc !== "all") list = list.filter(function (p) {
       return locGroup(p.location_group) === view.loc;
     });
+    if (view.kind !== "all") list = list.filter(function (p) { return kindOf(p) === view.kind; });
     // what she wants first, then best fit, then soonest
     list.sort(function (a, b) {
       return (sortsFirst(b.location_group) ? 1 : 0) - (sortsFirst(a.location_group) ? 1 : 0)
@@ -516,7 +736,7 @@
     var t = el("table", "jb-table");
     var thead = el("thead");
     var hr = el("tr");
-    ["Role", "Where", "Fit", "Deadline", "Found", "Status"].forEach(function (h) {
+    ["Role", "Kind", "Where", "Fit", "Deadline", "Found", "Status"].forEach(function (h) {
       hr.appendChild(el("th", null, h));
     });
     thead.appendChild(hr); t.appendChild(thead);
@@ -535,6 +755,7 @@
       if (sub) c1.appendChild(el("span", "jb-sub", sub));
       if (p.eligibility_note) c1.appendChild(el("span", "jb-sub jb-flag", p.eligibility_note));
       tr.appendChild(c1);
+      tr.appendChild(el("td", "jb-kind", kindLabel(kindOf(p))));
 
       var c2 = el("td");
       c2.appendChild(locTag(p.location_group));
@@ -639,13 +860,39 @@
       box.appendChild(el("p", "jb-empty", "No runs yet. Anything that fills this list writes here."));
       return box;
     }
-    state.runs.slice(0, 20).forEach(function (r) {
+    state.runs.slice(0, 20).forEach(function (r, i) {
       var item = el("div", "jb-logitem");
       item.appendChild(el("time", "jb-when", fmtWhen(r.ran_at)));
       var body = el("div");
       body.appendChild(el("p", null, r.summary || ""));
       if (Array.isArray(r.sources_failed) && r.sources_failed.length) {
         body.appendChild(el("div", "jb-src", "Couldn't reach: " + r.sources_failed.join(", ")));
+      }
+      /* Only on the newest run: programs whose page names a future window
+         (not postings yet, nothing to do until they open), and the pages
+         the scout can't read. Older runs would only repeat them. */
+      if (i === 0 && Array.isArray(r.upcoming) && r.upcoming.length) {
+        body.appendChild(el("div", "jb-src", "Opening soon: " + r.upcoming.map(function (u) {
+          var name = u.name || "";
+          if (u.org && name.indexOf(u.org) < 0) name = u.org + " " + name;
+          if (!u.opens) return name;
+          return name + (u.usually
+            ? ", usually in " + parseDay(u.opens).toLocaleDateString(undefined, { month: "long" })
+            : ", " + fmtDate(u.opens));
+        }).join("; ")));
+      }
+      if (i === 0 && Array.isArray(r.check_by_hand) && r.check_by_hand.length) {
+        var hand = el("div", "jb-src", "Check by hand: ");
+        r.check_by_hand.forEach(function (h, k) {
+          if (k) hand.appendChild(document.createTextNode(", "));
+          var u = safeUrl(h.url);
+          if (u) {
+            var a = el("a", null, h.company || u);
+            a.href = u; a.target = "_blank"; a.rel = "noopener noreferrer";
+            hand.appendChild(a);
+          } else hand.appendChild(document.createTextNode(h.company || ""));
+        });
+        body.appendChild(hand);
       }
       item.appendChild(body);
       box.appendChild(item);
@@ -661,8 +908,8 @@
   }
   function paneApplied() {
     var box = el("div", "jb-pane jb-applied");
-    var list = state.postings.filter(function (p) { return SENT.indexOf(p.status) >= 0; })
-      .sort(function (a, b) { return (Date.parse(b.submitted_at || "") || 0) - (Date.parse(a.submitted_at || "") || 0); });
+    var list = byKind(state.postings.filter(function (p) { return SENT.indexOf(p.status) >= 0; })
+      .sort(function (a, b) { return (Date.parse(b.submitted_at || "") || 0) - (Date.parse(a.submitted_at || "") || 0); }));
     function n(st) { return list.filter(function (p) { return p.status === st; }).length; }
     var sum = el("p", "jb-applied-sum");
     sum.textContent = list.length
@@ -670,7 +917,17 @@
         " \u00b7 " + n("offer") + " offer" + (n("offer") === 1 ? "" : "s") + " \u00b7 " + n("rejected") + " no"
       : "Nothing sent yet. Press \u201cI submitted it\u201d on a posting and it lands here.";
     box.appendChild(sum);
-    list.forEach(function (p) {
+    var STAT = { submitted: "Waiting", interview: "Interview", offer: "Offer", rejected: "No" };
+    box.appendChild(split("applied", list, null, function (p, r) {
+      var d = daysAgo(p.submitted_at);
+      liText(r, p.company, p.role, (STAT[p.status] || "") + (p.submitted_at ? " \u00b7 " + fmtDate(p.submitted_at) + (d != null ? " (" + (d === 0 ? "today" : d + "d ago") + ")" : "") : ""));
+      r.classList.add("s-" + p.status);
+    }, appliedDetail, "Nothing sent yet.", function (p) { return kindLabel(kindOf(p)); }));
+    return box;
+  }
+  function appliedDetail(p) {
+    {
+      var box = el("div", "jb-cards");
       var row = el("div", "jb-app-row s-" + p.status);
       var main = el("div", "jb-app-main");
       var u = safeUrl(p.url || p.apply_url);
@@ -718,7 +975,7 @@
       acts.appendChild(undo);
       row.appendChild(acts);
       box.appendChild(row);
-    });
+    }
     return box;
   }
 
@@ -771,12 +1028,142 @@
     return box;
   }
 
+  // ── Overview (2026-12-01: "i want a dashboard vibe") ─────────────────
+  /* The first tab: the next two weeks of deadlines as a calendar, the
+     pipeline with her best ready matches, and what the agent is waiting on.
+     Everything links into the tab that holds it. */
+  function openPost(p) {
+    if (!p) return;
+    var tab = p.status === "ready" ? "ready" : (SENT.indexOf(p.status) >= 0 ? "applied" : "all");
+    view.tab = tab; view.kind = "all"; view.sel[tab] = p.id;
+    render();
+  }
+  function ovDue(n) { return n === 0 ? "today" : n === 1 ? "tomorrow" : "in " + n + " days"; }
+  function paneOverview() {
+    var box = el("div", "ov");
+    var t0 = new Date(); t0.setHours(0, 0, 0, 0);
+
+    // calendar: open postings (found or ready, not sent, not closed) due in 0-13 days
+    var cal = el("section", "ov-panel ov-cal");
+    var head = el("div", "ov-head");
+    head.appendChild(el("span", "ov-lbl", "Next two weeks · closing"));
+    var key = el("span", "ov-key");
+    [["internship", "Internship"], ["job", "Student job"], ["other", "Other"]].forEach(function (k) {
+      key.appendChild(el("span", "ov-chip k-" + k[0], k[1]));
+    });
+    head.appendChild(key);
+    cal.appendChild(head);
+    var soon = state.postings.filter(function (p) {
+      if (!(p.status === "new" || p.status === "needs_info" || p.status === "ready") || isClosed(p)) return false;
+      var n = daysLeft(p.deadline);
+      return n != null && n >= 0 && n <= 13;
+    }).sort(function (a, b) { return (b.fit || 0) - (a.fit || 0); });
+    var days = el("div", "ov-days");
+    for (var i = 0; i < 14; i++) {
+      var d = new Date(t0); d.setDate(t0.getDate() + i);
+      var cell = el("div", "ov-day" + (i === 0 ? " today" : "") + (d.getDay() % 6 === 0 ? " wkend" : ""));
+      cell.appendChild(el("b", null, d.toLocaleDateString(undefined, { weekday: "short" })));
+      cell.appendChild(el("span", "ov-n", String(d.getDate())));
+      var due = soon.filter(function (p) { return daysLeft(p.deadline) === i; });
+      due.slice(0, 3).forEach(function (p) {
+        var k = kindOf(p), c = el("button", "ov-chip k-" + (k === "internship" || k === "job" ? k : "other"),
+          (p.company || "?").replace(/^New York University( On Campus)?|^NYU [A-Z/]+$/, "NYU").replace(/,? (Inc|LLC|& Company)\.?$/, ""));
+        c.type = "button";
+        c.title = (p.company || "") + " — " + (p.role || "") + (p.fit ? " (fit " + p.fit + ")" : "");
+        c.addEventListener("click", function () { openPost(p); });
+        cell.appendChild(c);
+      });
+      if (due.length > 3) cell.appendChild(el("span", "ov-more", "+" + (due.length - 3) + " more"));
+      days.appendChild(cell);
+    }
+    cal.appendChild(days);
+    if (!soon.length) cal.appendChild(el("div", "ov-empty", "Nothing open closes in the next two weeks."));
+    box.appendChild(cal);
+
+    // pipeline + best matches
+    var pipe = el("section", "ov-panel ov-pipe");
+    pipe.appendChild(el("span", "ov-lbl", "Pipeline"));
+    var ready = openReady();
+    var sent = state.postings.filter(function (p) { return SENT.indexOf(p.status) >= 0; });
+    var talks = state.postings.filter(function (p) { return p.status === "interview" || p.status === "offer"; });
+    var fun = el("div", "ov-funnel");
+    [[state.postings.length, "found", "all"], [ready.length, "ready to send", "ready"],
+     [sent.length, "applied", "applied"], [talks.length, talks.length === 1 ? "interview" : "interviews", "applied"]].forEach(function (f) {
+      var s = el("button", "ov-stage" + (f[0] ? "" : " zero"));
+      s.type = "button";
+      s.appendChild(el("span", "ov-big", String(f[0])));
+      s.appendChild(el("span", "ov-sub", f[1]));
+      s.addEventListener("click", function () { view.tab = f[2]; render(); });
+      fun.appendChild(s);
+    });
+    pipe.appendChild(fun);
+    var bar = el("div", "ov-bar"), fill = el("span");
+    fill.style.width = Math.round(100 * sent.length / Math.max(1, sent.length + ready.length)) + "%";
+    bar.appendChild(fill); pipe.appendChild(bar);
+    var month = sent.filter(function (p) { return p.submitted_at && (Date.now() - new Date(p.submitted_at)) < 28 * 864e5; });
+    var last = sent.map(function (p) { return p.submitted_at || ""; }).sort().pop();
+    pipe.appendChild(el("div", "ov-note", month.length + " sent in the last 4 weeks" + (last ? " · last one " + fmtDate(last.slice(0, 10)) : "")));
+    pipe.appendChild(el("div", "ov-lbl ov-gap", "Best matches, ready"));
+    ready.slice().sort(function (a, b) {
+      var da = daysLeft(a.deadline), db = daysLeft(b.deadline);
+      return (b.fit || 0) - (a.fit || 0) || (da == null ? 999 : da) - (db == null ? 999 : db);
+    }).slice(0, 4).forEach(function (p) {
+      var r = el("button", "ov-row"); r.type = "button";
+      var l = el("span", "ov-l"), t = el("span", "ov-t", p.company || "");
+      if (p.fit) t.appendChild(el("span", "ov-fit", "fit " + p.fit));
+      l.appendChild(t); l.appendChild(el("span", "ov-s", p.role || ""));
+      r.appendChild(l);
+      var n = daysLeft(p.deadline);
+      r.appendChild(el("span", "ov-when" + (n != null && n <= 4 ? " hot" : ""), n == null ? "rolling" : n <= 7 ? ovDue(n) : "closes " + fmtDate(p.deadline)));
+      r.addEventListener("click", function () { openPost(p); });
+      pipe.appendChild(r);
+    });
+    if (!ready.length) pipe.appendChild(el("div", "ov-empty", "Nothing ready yet — run the agent."));
+    box.appendChild(pipe);
+
+    // needs you + where they are
+    var need = el("section", "ov-panel ov-need");
+    var nh = el("div", "ov-head");
+    var asks = state.asks.filter(function (a) { return a.status !== "answered"; });
+    nh.appendChild(el("span", "ov-lbl", "Needs you"));
+    if (asks.length) {
+      var all = el("button", "ov-link", "Answer " + (asks.length > 1 ? "all " + asks.length : "it") + " →");
+      all.type = "button";
+      all.addEventListener("click", function () { view.tab = "needs"; render(); });
+      nh.appendChild(all);
+    }
+    need.appendChild(nh);
+    asks.slice(0, 4).forEach(function (a) {
+      var p = a.posting_id ? byId(a.posting_id) : null;
+      var r = el("button", "ov-row ov-ask"); r.type = "button";
+      var l = el("span", "ov-l");
+      l.appendChild(el("span", "ov-t", p ? (p.company || "") + (p.role ? " · " + p.role : "") : "General"));
+      l.appendChild(el("span", "ov-s", a.question || ""));
+      r.appendChild(l);
+      r.addEventListener("click", function () { view.tab = "needs"; view.sel.needs = a.id; render(); });
+      need.appendChild(r);
+    });
+    if (!asks.length) need.appendChild(el("div", "ov-empty", "Nothing needs you right now."));
+    need.appendChild(el("div", "ov-lbl ov-gap", "Where the ready ones are"));
+    var where = {};
+    ready.forEach(function (p) { var g = locLabel(locGroup(p.location_group || "other")); where[g] = (where[g] || 0) + 1; });
+    Object.keys(where).sort(function (a, b) { return where[b] - where[a]; }).slice(0, 4).forEach(function (g) {
+      var r = el("div", "ov-row ov-static");
+      r.appendChild(el("span", "ov-l", g));
+      r.appendChild(el("span", "ov-when", String(where[g])));
+      need.appendChild(r);
+    });
+    box.appendChild(need);
+    return box;
+  }
+
   // ── shell ────────────────────────────────────────────────────────────
   var TABS = [
+    ["overview", "Overview",   paneOverview, function () { return 0; }],
     ["needs", "Needs you",     paneNeeds,  function () { return state.asks.filter(function (a) { return a.status !== "answered"; }).length; }],
-    ["ready", "Ready to send", paneReady,  function () { return state.postings.filter(function (p) { return p.status === "ready"; }).length; }],
+    ["ready", "Ready",         paneReady,  function () { return openReady().length; }],
     ["applied", "Applied",     paneApplied, function () { return state.postings.filter(function (p) { return SENT.indexOf(p.status) >= 0; }).length; }],
-    ["all",   "Every posting", paneAll,    function () { return state.postings.filter(function (p) { return ACTIVE[p.status]; }).length; }],
+    ["all",   "All",           paneAll,    function () { return state.postings.filter(function (p) { return ACTIVE[p.status]; }).length; }],
     ["search", "Looking for",  paneSearch, function () { return 0; }],
     ["notes", "Notes",         paneNotes,  function () { return state.notes.filter(function (n) { return n.status === "new"; }).length; }],
     ["log",   "Log",           paneLog,    function () { return 0; }]
@@ -785,22 +1172,45 @@
   function renderStats() {
     var box = document.getElementById("jbStats");
     if (!box) return;
+    /* The tab badges already carry these counts; the stat row only repeated
+       them (2026-12-01: "a huge bar with hella words"). */
     box.innerHTML = "";
-    function count(s) { return state.postings.filter(function (p) { return p.status === s; }).length; }
-    var openAsks = state.asks.filter(function (a) { return a.status !== "answered"; }).length;
-    [[openAsks, "need you", openAsks > 0],
-     [count("ready"), "ready to send"],
-     [count("submitted") + count("interview") + count("offer"), "sent"],
-     [state.postings.filter(function (p) { return ACTIVE[p.status]; }).length, "live"]
-    ].forEach(function (s) {
-      var d = el("div", "jb-stat" + (s[2] ? " hot" : ""));
-      d.appendChild(el("b", null, String(s[0])));
-      d.appendChild(el("span", null, s[1]));
-      box.appendChild(d);
-    });
+    box.hidden = true;
     var last = state.runs[0];
     var lr = document.getElementById("jbLastRun");
     if (lr) lr.textContent = last ? "Last run " + fmtWhen(last.ran_at) : "";
+  }
+
+  /* Kind menu: what is in this tab, by kind, as one native menu at the end
+     of the tab bar (2026-12-01: two stacked rows of tabs were one too many).
+     Only kinds that have something are offered. */
+  function kindBase() {
+    if (view.tab === "needs") return state.asks.filter(function (a) { return a.status !== "answered"; })
+      .map(function (a) { return a.posting_id ? byId(a.posting_id) : null; });
+    if (view.tab === "ready") return openReady();
+    if (view.tab === "applied") return state.postings.filter(function (p) { return SENT.indexOf(p.status) >= 0; });
+    if (view.tab === "all") return state.postings.filter(function (p) { return ACTIVE[p.status]; });
+    return null;
+  }
+  function renderKinds() {
+    var pick = document.getElementById("jbKindPick"), sel = document.getElementById("jbKind");
+    if (!pick || !sel) return;
+    var base = kindBase();
+    var n = {};
+    (base || []).forEach(function (p) { var k = kindOf(p); n[k] = (n[k] || 0) + 1; });
+    var opts = [["all", "Everything", (base || []).length]].concat(KINDS.map(function (k) { return [k[0], k[1], n[k[0]] || 0]; }))
+      .filter(function (k) { return k[0] === "all" || k[2] || view.kind === k[0]; });
+    pick.hidden = !base || opts.length < 3;      // nothing to choose between
+    sel.innerHTML = "";
+    opts.forEach(function (k) {
+      var o = el("option", null, k[1] + "  " + k[2]); o.value = k[0];
+      if (view.kind === k[0]) o.selected = true;
+      sel.appendChild(o);
+    });
+    if (!sel.__wired) {
+      sel.__wired = true;
+      sel.addEventListener("change", function () { view.kind = sel.value; render(); });
+    }
   }
 
   function render() {
@@ -812,6 +1222,11 @@
     var panes = document.getElementById("jbPanes");
     nav.innerHTML = "";
     panes.innerHTML = "";
+    /* Four tabs up front; Looking for, Notes and Log sit behind "More". */
+    var MAIN = { overview: 1, needs: 1, ready: 1, applied: 1 };
+    var menu = el("div", "jb-more-menu");
+    menu.hidden = !view.more;
+    var moreOn = false;
     TABS.forEach(function (t) {
       var b = el("button", t[0] === view.tab ? "on" : "", t[1]);
       b.type = "button";
@@ -819,10 +1234,41 @@
       b.setAttribute("aria-selected", String(t[0] === view.tab));
       var n = t[3]();
       if (n) b.appendChild(el("span", "sn-badge", String(n)));
-      b.addEventListener("click", function () { view.tab = t[0]; render(); });
-      nav.appendChild(b);
-      if (t[0] === view.tab) panes.appendChild(t[2]());
+      b.addEventListener("click", function () { view.tab = t[0]; view.more = false; render(); });
+      if (MAIN[t[0]]) nav.appendChild(b);
+      else { menu.appendChild(b); if (t[0] === view.tab) moreOn = true; }
     });
+    var more = el("button", "jb-more" + (moreOn ? " on" : ""),
+      moreOn ? TABS.filter(function (t) { return t[0] === view.tab; })[0][1] : "More");
+    more.type = "button";
+    more.setAttribute("aria-haspopup", "true");
+    more.setAttribute("aria-expanded", String(!!view.more));
+    /* The tab bar scrolls sideways (overflow), so the menu is placed against
+       the window, under the button. */
+    function placeMenu() {
+      var r = more.getBoundingClientRect();
+      menu.style.top = Math.round(r.bottom + 6) + "px";
+      menu.style.left = Math.round(r.left) + "px";
+    }
+    more.addEventListener("click", function (e) {
+      e.stopPropagation(); view.more = !view.more; menu.hidden = !view.more;
+      more.setAttribute("aria-expanded", String(view.more));
+      if (view.more) placeMenu();
+    });
+    if (view.more) requestAnimationFrame(placeMenu);
+    var mw = el("div", "jb-more-wrap" + (moreOn ? " on" : ""));
+    mw.appendChild(more); mw.appendChild(menu);
+    nav.appendChild(mw);
+    if (!render.__outside) {
+      render.__outside = true;
+      document.addEventListener("click", function (e) {
+        var m = document.querySelector("#jbNav .jb-more-menu");
+        if (view.more && m && !m.contains(e.target)) { view.more = false; m.hidden = true; }
+      });
+    }
+
+    renderKinds();
+    TABS.forEach(function (t) { if (t[0] === view.tab) panes.appendChild(t[2]()); });
   }
 
   /* "Run agent now": asks launchd to start the same job that runs at 07:30

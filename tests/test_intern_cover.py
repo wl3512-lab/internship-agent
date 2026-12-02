@@ -158,3 +158,22 @@ class ResearchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OtherProjectsTests(unittest.TestCase):
+    """Work that is not on the résumé reaches the prompt and the fact check."""
+
+    def test_other_projects_are_in_the_prompt(self):
+        prof = dict(PROF, other_projects={"Driftlog": "a tide-table app for surfers"})
+        prompt = intern_cover.build_prompt(POSTING, prof, "posting text")
+        self.assertIn("HER OTHER PROJECTS", prompt)
+        self.assertIn("Driftlog: a tide-table app for surfers", prompt)
+        self.assertIn("Prefer a project", prompt)
+
+    def test_none_listed_says_so(self):
+        self.assertIn("none listed", intern_cover.build_prompt(POSTING, PROF, "posting text"))
+
+    def test_a_name_from_other_projects_is_not_flagged(self):
+        prof = dict(PROF, other_projects={"Driftlog": "a tide-table app"})
+        src = PROF["resume_text"] + " Later " + intern_cover.other_projects(prof)
+        self.assertEqual(intern_cover.unsupported("Dear Later team,\n\nDriftlog taught me tides.", src), [])

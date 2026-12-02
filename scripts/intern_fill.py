@@ -276,6 +276,21 @@ def run(pid):
     posting = next((p for p in internships.load()["postings"] if p.get("id") == pid), None)
     if not posting:
         return {"error": "no posting %s" % pid}
+    # A club has no form (joining is a button on its page), and an ambassador
+    # program, mentorship or competition is not a job form: tailoring a
+    # résumé for one and hunting for Greenhouse fields would only end in an
+    # error after a minute of work. Said at once instead. This runs in a fresh
+    # process per fill, so it holds without restarting the planner server.
+    kind = internships.kind_of(posting)
+    if kind not in internships.JOB_KINDS:
+        # the page shows this message in place of how_to_apply, so a club's
+        # message carries the pitch itself
+        message = ("Nothing to fill: joining is a button on the club's page. A first line you could "
+                   "send: \u201c%s\u201d" % posting["pitch"] if kind == "club" and posting.get("pitch") else
+                   "Nothing to fill: joining is a button on the club's page." if kind == "club" else
+                   "This isn't a job form I can fill. Open the page and use the drafts above.")
+        report(pid, state="error", message=message)
+        return {"error": message}
     report(pid, state="running", step="Reading the form")
     plan = intern_apply.build_plan(pid)
     if plan.get("error"):

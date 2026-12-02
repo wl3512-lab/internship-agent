@@ -49,6 +49,34 @@ def ago(v):
     return "today" if n == 0 else "yesterday" if n == 1 else "%d days ago" % n
 
 
+KIND_HEADINGS = (
+    ("ambassador", "Ambassador programs"), ("mentorship", "Mentorships and fellowships"),
+    ("competition", "Competitions and grants"), ("club", "Clubs"),
+)
+
+
+def nice_day(v):
+    """'2027-02-08' -> 'Mon Feb 8, 2027'."""
+    try:
+        return dt.date.fromisoformat(str(v)[:10]).strftime("%a %b %d, %Y").replace(" 0", " ")
+    except ValueError:
+        return str(v)
+
+
+def opens_text(u):
+    """When an upcoming program opens, as sure as the page was.
+
+    A window the page gave without a year was read as last cycle's dates, so
+    it is said as "usually" and to the month, never as a promised day.
+    """
+    if not u.get("opens"):
+        return "opening date not given"
+    if u.get("usually"):
+        return "usually opens in %s" % dt.date.fromisoformat(u["opens"][:10]).strftime("%B")
+    return "opens %s%s" % (nice_day(u["opens"]),
+                           ", due %s" % nice_day(u["deadline"]) if u.get("deadline") else "")
+
+
 def build(data=None, path=internships.PATH):
     data = data or internships.load(path)
     profile = odds.load_profile()
@@ -56,14 +84,18 @@ def build(data=None, path=internships.PATH):
     posts = data["postings"]
     today = dt.date.today()
 
+    # The shot bands are a model of a job posting (requirements, class year,
+    # how long it has been open). A club or an ambassador program has none of
+    # that, so only internships are scored and ranked; the rest get their own
+    # section below.
     scored = {}
     for p in posts:
-        if p.get("status") in ("new", "needs_info", "ready"):
+        if p.get("status") in ("new", "needs_info", "ready") and internships.kind_of(p) in internships.JOB_KINDS:
             scored[p["id"]] = odds.assess(p, profile, hers)
 
     L = []
     w = L.append
-    w("# Internships — %s" % today.strftime("%A %-d %B %Y"))
+    w("# Opportunities — %s" % today.strftime("%A %-d %B %Y"))
 
     # ── the one-line answer ─────────────────────────────────────────────
     st = agent.cmd_status(data)
@@ -124,10 +156,19 @@ def build(data=None, path=internships.PATH):
         w("Nothing prepared. Ask me to work the queue and I'll take the top few.")
     for p in ready:
         a = scored.get(p["id"], {})
+        kind = internships.kind_of(p)
         w("")
-        w("### %s — %s" % (p.get("role"), p.get("company")))
+        w("### %s — %s%s" % (p.get("role"), p.get("company"),
+                             "" if kind in internships.JOB_KINDS else " (%s)" % kind))
         w("")
-        w("- **Shot:** %s. %s" % (a.get("band", "?"), a.get("summary", "")))
+        if a:
+            w("- **Shot:** %s. %s" % (a.get("band", "?"), a.get("summary", "")))
+        elif p.get("fit_reasons"):
+            w("- **Why:** %s" % p["fit_reasons"])
+        if p.get("pitch"):
+            w("- **Pitch:** %s" % p["pitch"])
+        if p.get("deadline"):
+            w("- **Due:** %s" % nice_day(p["deadline"]))
         if p.get("materials"):
             w("- **Drafts:** " + ", ".join("`%s`" % m.get("note", m.get("label", "")) for m in p["materials"]))
         if p.get("apply_url") or p.get("url"):
@@ -138,7 +179,8 @@ def build(data=None, path=internships.PATH):
                                              f["name"], f["says"]))
 
     # ── worth your evening next ─────────────────────────────────────────
-    live = [p for p in posts if p.get("status") in ("new", "needs_info")]
+    live = [p for p in posts if p.get("status") in ("new", "needs_info")
+            and internships.kind_of(p) in internships.JOB_KINDS]
     ranked = sorted(live, key=lambda p: (BAND_ORDER[scored[p["id"]]["band"]],
                                          -scored[p["id"]]["score"]))
     good = [p for p in ranked if scored[p["id"]]["band"] in ("strong", "real chance")][:10]
@@ -158,6 +200,34 @@ def build(data=None, path=internships.PATH):
             w("| %s | %s | %s | %s | %s |" % (
                 a["band"], (p.get("role") or "?")[:42], (p.get("company") or "?")[:24],
                 p.get("location_group") or "?", why[:90]))
+
+    # ── programs, mentorships, competitions, clubs ──────────────────────
+    others = [p for p in posts if p.get("status") in ("new", "needs_info")
+              and internships.kind_of(p) not in internships.JOB_KINDS and p.get("page_state") != "closed"]
+    last = data["runs"][0] if data["runs"] else None
+    soon = (last or {}).get("upcoming") or []
+    if others or soon:
+        w("")
+        w("## Programs, clubs and competitions (%d open)" % len(others))
+        for kind, heading in KIND_HEADINGS:
+            rows = sorted([p for p in others if internships.kind_of(p) == kind],
+                          key=lambda p: (p.get("deadline") or "9999", -(p.get("fit") or 0)))
+            if not rows:
+                continue
+            w("")
+            w("**%s**" % heading)
+            w("")
+            for p in rows[:8]:
+                w("- %s — %s%s. %s %s" % (
+                    p.get("role") or "?", p.get("company") or "?",
+                    (" (due %s)" % nice_day(p["deadline"])) if p.get("deadline") else "",
+                    p.get("fit_reasons") or "", p.get("apply_url") or p.get("url") or ""))
+        if soon:
+            w("")
+            w("**Opening soon:**")
+            w("")
+            for u in sorted(soon, key=lambda u: u.get("opens") or "9999"):
+                w("- %s — %s: %s" % (u.get("name") or "?", u.get("org") or "?", opens_text(u)))
 
     # ── the gap list, which is the actionable part ──────────────────────
     asked = collections.Counter()
@@ -217,7 +287,6 @@ def build(data=None, path=internships.PATH):
       "heuristics over the posting text, not a probability — a band wide enough to be "
       "true is more use than a percentage that isn't.*")
 
-    last = data["runs"][0] if data["runs"] else None
     if last:
         w("")
         w("*Last scan: %s — %s*" % (ago(last.get("ran_at")), last.get("summary")))
@@ -225,6 +294,12 @@ def build(data=None, path=internships.PATH):
     if failed:
         w("")
         w("*Couldn't reach: %s*" % ", ".join(failed))
+    hand = (last or {}).get("check_by_hand") or []
+    if hand:
+        w("")
+        w("*Check by hand: %s*" % ", ".join(
+            "[%s](%s)" % (h.get("company"), h["url"]) if h.get("url") else str(h.get("company"))
+            for h in hand))
     return "\n".join(L) + "\n"
 
 

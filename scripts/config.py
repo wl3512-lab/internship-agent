@@ -6,6 +6,7 @@ INTERNSHIP_AGENT_HOME points:
     profile.json     who the user is - written by the internship-setup skill
     tracker.json     postings, questions for the user, notes, runs
     watchlist.json   companies and their job boards
+    programs.json    optional: programs, clubs and competitions to add or switch off
     applications/    one drafts folder per posting
 
 A planner, dashboard or menubar app integrates by reading tracker.json and
@@ -19,6 +20,9 @@ HOME = os.path.expanduser(os.environ.get("INTERNSHIP_AGENT_HOME") or "~/.interns
 PROFILE = os.path.join(HOME, "profile.json")
 TRACKER = os.path.join(HOME, "tracker.json")
 WATCHLIST = os.path.join(HOME, "watchlist.json")
+# The user's own additions to the bundled programs list (data/programs.json):
+# extra programs, or {"id": ..., "off": true} to switch one off.
+PROGRAMS = os.path.join(HOME, "programs.json")
 DRAFTS = os.path.join(HOME, "applications")
 
 

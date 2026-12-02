@@ -36,8 +36,26 @@ class SearchSummaryTests(unittest.TestCase):
         self.s = search.build(profile=PROFILE, data=DATA, watch=[{}, {}, {}], today=DAY)
 
     def test_kinds_count_only_live_campus_jobs(self):
-        self.assertEqual(self.s["kinds"], ["Internships and co-ops", "Part-time jobs on campus (1 live)"])
+        self.assertEqual(self.s["kinds"][:2], ["Internships and co-ops", "Part-time jobs on campus (1 live)"])
         self.assertEqual(self.s["live"], 2)
+
+    def test_kinds_name_what_the_programs_list_covers(self):
+        # the bundled list has programs, mentorships and competitions for
+        # anyone; the club directory is school-only and this profile names none
+        kinds = " / ".join(self.s["kinds"])
+        self.assertIn("Campus ambassador", kinds)
+        self.assertIn("Competitions", kinds)
+        self.assertNotIn("Clubs", kinds)
+        self.assertTrue(any("checked list" in x for x in self.s["sources"]))
+
+    def test_a_live_club_is_counted_under_its_own_kind(self):
+        data = {"postings": DATA["postings"] + [
+            {"id": "engage:x:y", "kind": "club", "status": "ready", "role": "Graphic designer",
+             "company": "Paper Club", "location": "On campus", "location_group": "campus"}]}
+        s = search.build(profile=PROFILE, data=data, watch=[], today=DAY)
+        self.assertIn("Clubs looking for designers (1 live)", s["kinds"])
+        # a club is not a part-time job, even on campus
+        self.assertIn("Part-time jobs on campus (1 live)", s["kinds"])
 
     def test_where_follows_the_profile_order_then_remote_then_us(self):
         self.assertEqual(self.s["where"], ["Vancouver", "Remote", "United States"])

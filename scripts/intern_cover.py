@@ -136,10 +136,14 @@ apply", or "I have always admired".
 each met with a specific example from her materials with brief context, in \
 the listing's own language. Not a résumé rehash: pick the two strongest \
 matches and tell them, don't list them.
-3. Why this company (the fit) - show the homework: their product, mission, a \
-specific project or client work, or the way they work, as THEIR PAGES describe \
-it, and why that matters to her personally, tied to something she has done. \
-Generic flattery ("your innovative approach") does not count.
+3. Why this company (the fit) - why she wants to join. Start from where the \
+company is going as THE RESEARCH shows it (what the CEO says and prioritises, \
+their LinkedIn and company posts, what they shipped) or how THEIR PAGES \
+describe their work, then tie it to one project of hers. Prefer a project \
+from HER OTHER PROJECTS (work that is not on her résumé, so the reader learns \
+something new) when one genuinely fits this company; if none does, use a \
+project from her résumé, but not the one paragraph 2 already told. Generic \
+flattery ("your innovative approach") does not count.
 4. Close - one or two plain, warm sentences: thank them for considering her \
 application and point to her portfolio ({portfolio}), naming the work most \
 relevant to them. Example: "Thank you for considering my application. You can \
@@ -196,6 +200,9 @@ CV:
 
 HER OWN LETTER (voice and facts):
 {letter}
+
+HER OTHER PROJECTS (not on her résumé; her own notes - facts usable like the résumé's):
+{other}
 {extra}"""
 
 # words that may start with a capital without being a claim
@@ -289,6 +296,15 @@ def lead_map(prof):
     return "Her own guide: " + "; ".join("%s for %s" % (k, v) for k, v in leads.items()) + ". "
 
 
+def other_projects(prof):
+    """profile.json "other_projects": {"Project": "what it is"} - work that is
+    not on the résumé (from her CV and vault notes), for the why-join paragraph."""
+    extra = prof.get("other_projects") or {}
+    if not isinstance(extra, dict) or not extra:
+        return ""
+    return "\n".join("- %s: %s" % (k, v) for k, v in extra.items())
+
+
 def build_prompt(p, prof, page, why=None, extra="", pages="", research=""):
     why_line = ("She has said why she wants this one - use it, in her words: \"%s\"" % why) if why else ""
     return PROMPT.format(
@@ -299,6 +315,7 @@ def build_prompt(p, prof, page, why=None, extra="", pages="", research=""):
         research=research[:7000] or "(none - use the posting and their pages only)",
         resume=(prof.get("resume_text") or "")[:6000],
         cv=(prof.get("cv_text") or "")[:6000], letter=(prof.get("cover_letter_text") or "")[:5000],
+        other=other_projects(prof)[:3000] or "(none listed - use her résumé and CV)",
         extra=extra)
 
 
@@ -469,7 +486,7 @@ def write(posting_id, ask=ask_claude, data=None, prof=None, cache=None, ask_rese
         ask_research = ask_web
     facts = research(p, folder, page, ask_research, refresh)
     sources = "\n".join([page, pages, facts, prof.get("name") or "", prof.get("resume_text") or "", prof.get("cv_text") or "",
-                         prof.get("cover_letter_text") or "", why or "", p.get("company") or "",
+                         prof.get("cover_letter_text") or "", other_projects(prof), why or "", p.get("company") or "",
                          p.get("role") or ""])
     letter = clean(ask(build_prompt(p, prof, page, why, pages=pages, research=facts)))
     if not letter:

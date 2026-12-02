@@ -9,6 +9,8 @@ the user a read to find that out.
 
     status     what changed, what is closing, what is waiting on the user's
     queue      the postings worth preparing next, most deserving first
+               (internships, programs, mentorships, competitions; never
+               clubs, whose one-line pitch the scout already wrote)
     notes      turn the user's notes into watchlist entries
     stale      submitted a while ago with nothing back
 """
@@ -97,6 +99,11 @@ def cmd_status(data):
         "answered_waiting": len([a for a in data["asks"] if a.get("status") == "answered"]),
         "unread_notes": len([n for n in data["notes"] if n.get("status") == "new"]),
         "blocked": len([p for p in posts if p.get("status") in ACTIVE and blocked(p)]),
+        # what is in play, by kind, so a morning summary can say "and two
+        # programs" without the agent counting by hand
+        "active_by_kind": {k: len([p for p in posts if p.get("status") in ACTIVE
+                                   and internships.kind_of(p) == k])
+                           for k in internships.KINDS},
     }
     closing = []
     for p in posts:
@@ -105,7 +112,7 @@ def cmd_status(data):
         n = days_until(p.get("deadline"))
         if n is not None and n <= 10:
             closing.append({"id": p["id"], "role": p.get("role"), "company": p.get("company"),
-                            "days": n, "status": p.get("status")})
+                            "kind": internships.kind_of(p), "days": n, "status": p.get("status")})
     out["closing_soon"] = sorted(closing, key=lambda x: x["days"])
     last = data["runs"][0] if data["runs"] else None
     out["last_run"] = {"at": last.get("ran_at"), "summary": last.get("summary")} if last else None
@@ -146,15 +153,24 @@ def cmd_queue(data, limit=8, include_blocked=False, check_forms=False):
     Sorted by fit, then by how soon it closes. Anything already prepared is
     out - re-preparing a ready application would overwrite drafts the user may
     have already edited.
+
+    Clubs are out too. There is no form to answer: the scout already wrote
+    the one-line pitch from the profile, and the rest is the user pressing
+    Join or writing to the officers. A program whose page now says it is
+    closed is out for the same reason a past deadline would be.
     """
     rows = []
     for p in data["postings"]:
         if p.get("status") not in ("new", "needs_info"):
             continue
+        if internships.kind_of(p) == "club" or p.get("page_state") == "closed":
+            continue
         if blocked(p) and not include_blocked:
             continue
         rows.append({
             "id": p["id"],
+            "kind": internships.kind_of(p),
+            "form": p.get("form", True),
             "role": p.get("role"), "company": p.get("company"),
             "fit": p.get("fit") or 0, "why": p.get("fit_reasons") or "",
             "location": p.get("location") or "", "group": p.get("location_group") or "",
