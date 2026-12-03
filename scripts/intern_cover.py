@@ -525,21 +525,52 @@ def write(posting_id, ask=ask_claude, data=None, prof=None, cache=None, ask_rese
         fh.write("\n".join(md) + "\n")
     with open(os.path.join(folder, "cover-letter.txt"), "w") as fh:
         fh.write(letter + "\n")
-    pdf = render_pdf(letter, folder, prof) if not bad else None
+    pdf = render_pdf(letter, folder, prof, posting=p) if not bad else None
     return {"folder": folder, "words": words, "unchecked": bad, "style": style, "pdf": pdf,
             "researched": bool(facts)}
 
 
-def render_pdf(letter, folder, prof=None):
-    """A plain one-page PDF for upload fields."""
+def _role_line(folder, prof):
+    """The tailored résumé's own role line, so both documents carry the same one."""
+    try:
+        with open(os.path.join(folder, "resume.html"), encoding="utf-8") as fh:
+            m = re.search(r'<p class="role">(.*?)</p>', fh.read(), re.S)
+        if m:
+            return htmlmod.unescape(m.group(1)).strip()
+    except OSError:
+        pass
+    return prof.get("title") or ""
+
+
+def render_pdf(letter, folder, prof=None, posting=None):
+    """A one-page PDF for upload fields, in the résumé's design when there is one."""
     prof = prof if prof is not None else load_profile()
     name, site = prof.get("name") or "", portfolio(prof)
+    posting = posting or {}
+    import datetime
+    import resume_design
     import resume_tailor
-    paras = "".join("<p>%s</p>" % htmlmod.escape(p).replace("\n", "<br>")
-                    for p in letter.split("\n\n"))
-    page = ("<!doctype html><meta charset=utf-8><style>@page{size:letter;margin:0.9in}"
-            "body{font:11pt/1.5 Helvetica,Arial,sans-serif;color:#111}p{margin:0 0 11pt}</style>"
-            "<p><b>%s</b><br>%s</p>" % (htmlmod.escape(name), htmlmod.escape(site)) + paras)
+    links = prof.get("links") or {}
+    contact = " · ".join(x for x in [
+        site, prof.get("email"), prof.get("phone"),
+        re.sub(r"^https?://(www\.)?", "", links.get("linkedin") or ""),
+        "%s, NY" % prof["city"] if prof.get("city") == "New York" else prof.get("city")] if x)
+    date = datetime.date.today().strftime("%B %-d, %Y")
+    design = resume_design.design_path(prof)
+    if design:
+        with open(design, encoding="utf-8") as fh:
+            page = resume_design.render_letter(
+                letter, fh.read(), name, _role_line(folder, prof), contact,
+                company=posting.get("company") or "", position=posting.get("role") or "",
+                date=date, site=site)
+    else:
+        paras = "".join("<p>%s</p>" % htmlmod.escape(p).replace("\n", "<br>")
+                        for p in letter.split("\n\n"))
+        page = ("<!doctype html><meta charset=utf-8><style>@page{size:letter;margin:0.9in}"
+                "body{font:10.5pt/1.55 'Helvetica Neue',Helvetica,sans-serif;color:#1a1a1a}"
+                "p{margin:0 0 10pt}.h{border-bottom:1.5pt solid #111;padding-bottom:8pt;margin-bottom:22pt}"
+                ".h b{font-size:20pt;letter-spacing:-.02em}.h span{display:block;color:#666;font-size:9pt}</style>"
+                "<div class=h><b>%s</b><span>%s</span></div>" % (htmlmod.escape(name), htmlmod.escape(contact)) + paras)
     html_path = os.path.join(folder, "cover-letter.html")
     pdf_path = os.path.join(folder, "cover-letter.pdf")
     with open(html_path, "w") as fh:

@@ -80,18 +80,15 @@ def _link(p):
     return e
 
 
-def render(plan, pretty_dates, src):
-    r, esc = plan["resume"], html.escape
-    known = chips(src)
-    L = ["<!DOCTYPE html>", '<html lang="en">', "<head>", '<meta charset="UTF-8" />',
-         "<title>%s, Resume</title>" % esc(r["name"]), _head(src), "</head>", "<body>"]
-
-    folio, rest = _contact(r.get("contact"))
-    L.append('<header class="head"><div>')
-    L.append('<h1 class="name">%s</h1>' % esc(r["name"]))
-    L.append('<p class="role">%s</p>' % esc(plan["tagline"]["text"]))
-    if r.get("summary"):
-        L.append('<p class="pitch">%s</p>' % esc(r["summary"]))
+def masthead(name, role, pitch, contact):
+    """The header both documents share: name, role line, portfolio link, contact."""
+    esc = html.escape
+    folio, rest = _contact(contact)
+    L = ['<header class="head"><div>', '<h1 class="name">%s</h1>' % esc(name)]
+    if role:
+        L.append('<p class="role">%s</p>' % esc(role))
+    if pitch:
+        L.append('<p class="pitch">%s</p>' % esc(pitch))
     L.append('</div><div class="folio">')
     if folio:
         L.append('<span class="folio-label">Portfolio</span>')
@@ -102,6 +99,67 @@ def render(plan, pretty_dates, src):
         L.append('<p class="contact">%s<br>%s</p>'
                  % (" · ".join(_link(p) for p in rest[:half]), " · ".join(_link(p) for p in rest[half:])))
     L.append("</div></header>")
+    return L
+
+
+# Letter-only rules, layered on the design file's own stylesheet so the
+# letter wears the résumé's fonts, colours, masthead and numbered labels.
+LETTER_CSS = """<style>
+  body.letter { height: 11in; padding: 0.55in 0.75in 0.5in; font-size: 10.2pt; line-height: 1.5; color: var(--ink-2); }
+  .letter .head { margin-bottom: 0; }
+  .letter .meta { display: flex; justify-content: space-between; align-items: baseline; margin-top: 22pt; }
+  .letter .meta .sec-label { flex: 1; margin: 0; }
+  .letter .meta .date { margin-left: 10pt; }
+  .letter .to { margin-top: 12pt; font-family: var(--font-display); font-weight: 700; font-size: 11.5pt;
+                letter-spacing: -0.01em; color: var(--ink); }
+  .letter .to span { display: block; margin-top: 1pt; font-family: var(--font-body); font-weight: 400;
+                     font-size: 9pt; color: var(--ink-3); letter-spacing: 0; }
+  .letter .body { margin-top: 16pt; max-width: 6.4in; }
+  .letter .body p { margin: 0 0 9.5pt; }
+  .letter .sign { margin-top: 14pt; }
+  .letter .sign b { display: block; font-family: var(--font-display); font-weight: 700; font-size: 13pt;
+                    letter-spacing: -0.02em; color: var(--ink); }
+  .letter .sign a { font-family: var(--font-code); font-size: 7.4pt; letter-spacing: 0.02em; color: var(--accent); }
+</style>"""
+
+SIGNOFF_RX = re.compile(r"\n\n((?:best|thanks|thank you|sincerely|warmly|kind regards|regards)[^\n]*)\n+([^\n]+)\s*$", re.I)
+
+
+def render_letter(letter, src, name, role, contact, company="", position="", date="", site=""):
+    """The cover letter as a page in the same design as the résumé."""
+    esc = html.escape
+    letter = letter.strip()
+    sign = None
+    m = SIGNOFF_RX.search(letter)
+    if m:
+        letter, sign = letter[:m.start()], (m.group(1).strip(), m.group(2).strip())
+    paras = [p.strip() for p in letter.split("\n\n") if p.strip()]
+    L = ["<!DOCTYPE html>", '<html lang="en">', "<head>", '<meta charset="UTF-8" />',
+         "<title>%s, Cover Letter</title>" % esc(name), _head(src), LETTER_CSS, "</head>",
+         '<body class="letter">']
+    L.extend(masthead(name, role, None, contact))
+    L.append('<div class="meta"><h2 class="sec-label"><b>01</b>Cover Letter</h2>'
+             '<span class="date">%s</span></div>' % esc(date))
+    if company:
+        L.append('<p class="to">%s%s</p>' % (esc(company), "<span>%s</span>" % esc(position) if position else ""))
+    L.append('<div class="body">')
+    L.extend("<p>%s</p>" % esc(p).replace("\n", "<br>") for p in paras)
+    L.append("</div>")
+    if sign:
+        L.append('<div class="sign"><p>%s</p><b>%s</b>%s</div>' % (
+            esc(sign[0]), esc(sign[1]),
+            '<a href="https://%s">%s ↗</a>' % (esc(site.replace("https://", "")), esc(site.replace("https://", ""))) if site else ""))
+    L.append("</body></html>")
+    return "\n".join(L)
+
+
+def render(plan, pretty_dates, src):
+    r, esc = plan["resume"], html.escape
+    known = chips(src)
+    L = ["<!DOCTYPE html>", '<html lang="en">', "<head>", '<meta charset="UTF-8" />',
+         "<title>%s, Resume</title>" % esc(r["name"]), _head(src), "</head>", "<body>"]
+
+    L.extend(masthead(r["name"], plan["tagline"]["text"], r.get("summary"), r.get("contact")))
 
     n = [0]
 
