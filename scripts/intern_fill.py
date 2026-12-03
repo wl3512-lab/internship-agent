@@ -109,6 +109,12 @@ def written_answer(label, folder):
         except IOError:
             return None
 
+    import intern_answers
+    researched = intern_answers.lookup(label, folder)
+    if researched and "cover letter" not in l:
+        if UNFILLED.search(researched):
+            return None, "Your answer in answers.json still has a blank for you to fill in."
+        return researched, "answers.json"
     if "cover letter" in l:
         raw, src = read("cover-letter.md"), "cover-letter.md"
         text = draft_body(raw) if raw else ""
@@ -270,6 +276,21 @@ def run(pid):
     posting = next((p for p in internships.load()["postings"] if p.get("id") == pid), None)
     if not posting:
         return {"error": "no posting %s" % pid}
+    # A club has no form (joining is a button on its page), and an ambassador
+    # program, mentorship or competition is not a job form: tailoring a
+    # résumé for one and hunting for Greenhouse fields would only end in an
+    # error after a minute of work. Said at once instead. This runs in a fresh
+    # process per fill, so it holds without restarting the planner server.
+    kind = internships.kind_of(posting)
+    if kind not in internships.JOB_KINDS:
+        # the page shows this message in place of how_to_apply, so a club's
+        # message carries the pitch itself
+        message = ("Nothing to fill: joining is a button on the club's page. A first line you could "
+                   "send: \u201c%s\u201d" % posting["pitch"] if kind == "club" and posting.get("pitch") else
+                   "Nothing to fill: joining is a button on the club's page." if kind == "club" else
+                   "This isn't a job form I can fill. Open the page and use the drafts above.")
+        report(pid, state="error", message=message)
+        return {"error": message}
     report(pid, state="running", step="Reading the form")
     plan = intern_apply.build_plan(pid)
     if plan.get("error"):
@@ -288,7 +309,8 @@ def run(pid):
         resume = (intern_apply.load_profile().get("resume_source") or "")
 
     url = form_url(posting)
-    job = re.sub(r"\D", "", pid.split(":")[-1]) or url
+    gh = re.search(r"greenhouse\.io/[^/]+/jobs/(\d+)", url)
+    job = (gh.group(1) if gh else re.sub(r"\D", "", pid.split(":")[-1])) or url
     b = Browser(job)
     report(pid, state="running", step="Opening the form")
     code, out = b.open(url)
@@ -372,7 +394,15 @@ def run(pid):
         return {"error": str(exc)}
 
     shot = os.path.join(folder, "filled.png")
-    b.ab("screenshot", "--full", shot)
+    try:
+        b.ab("screenshot", "--full", shot)
+    except (RuntimeError, subprocess.TimeoutExpired):
+        # a long form can hang a full-page capture; the fill itself is done,
+        # so record it rather than losing every field to a picture
+        try:
+            b.ab("screenshot", shot)
+        except (RuntimeError, subprocess.TimeoutExpired):
+            problems.append("screenshot timed out - the form is filled in its tab")
     rel = os.path.relpath(shot, HOME)
     report(pid, state="filled", step="", done=done, left=left, problems=problems,
            screenshot=rel if os.path.exists(shot) else "", tab_url=url,

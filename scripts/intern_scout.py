@@ -24,23 +24,33 @@ It does not submit anything. It prepares; the user sends. Application forms carr
 attestations the user would be signing unread, and a wrong application to a studio
 the user actually wants is not something a retry fixes.
 
+Not only internships
+--------------------
+The same boards also post campus-ambassador programs and fellowships, and
+those are kept too, tagged with a `kind` (see opportunities.py). After the
+boards, the scout reads the curated programs list - ambassador programs,
+mentorships, competitions and grants, and the user's school club directory -
+through opportunities.scan(), and files whatever looks open the same way.
+
 Run it:  python3 intern_scout.py            (writes to the tracker, see config.py)
          python3 intern_scout.py --dry-run  (prints what it would write)
 """
 
 import argparse
+import collections
 import datetime as dt
+import http.client
 import json
 import os
 import re
 import ssl
 import sys
-import urllib.error
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import internships
 import config
+import opportunities
 
 # ── TLS ─────────────────────────────────────────────────────────────────
 # python.org's framework build ships without a CA bundle, so every https
@@ -82,9 +92,13 @@ INTERESTS = {
                  "experiential", "rendering", "graphics"],
     "design": ["product design", "ux", "ui ", "user experience", "interaction design",
                "design intern", "visual design", "brand design", "design systems",
-               "prototyp"],
+               "prototyp", "graphic design", "motion design", "content design",
+               "creative design", "multimedia"],
     "ai": ["machine learning", " ml ", "artificial intelligence", " ai ", "ai/ml",
            "computer vision", "nlp", "deep learning", "research intern", "applied ai"],
+    "game": ["game design", "game designer", "level design", "narrative design",
+             "systems design", "tech art", "technical art", "game art", "gameplay design",
+             "ux design", "ux research", "design research", "user research"],
     "software": ["software engineer", "software develop", "full stack", "frontend",
                  "front-end", "backend", "back-end", "mobile", "ios", "swift",
                  "developer intern", "engineering intern", "web develop"],
@@ -316,6 +330,18 @@ def from_ashby(company, slug):
 
 
 BOARDS = {"greenhouse": from_greenhouse, "lever": from_lever, "ashby": from_ashby}
+# A watchlist entry with "board": "manual" and a "url" is a company worth
+# watching that has no readable board. The scan skips it without calling it a
+# failure, and `by_hand()` lists them so the run and the report can say "open
+# these yourself".
+MANUAL = "manual"
+
+
+def by_hand(watchlist):
+    """The companies the scout cannot read, with where to look."""
+    return [{"company": e.get("company") or "?", "url": e.get("url") or "",
+             "note": e.get("note") or ""}
+            for e in watchlist if (e.get("board") or "").lower() == MANUAL]
 
 # The section that says what they actually want. Keeping it on the record is
 # what lets the odds assessment compare the user's evidence against their asks
@@ -377,15 +403,33 @@ def match_interests(role, body, wanted):
     for field, words in INTERESTS.items():
         if field not in wanted:
             continue
-        if any(w in hay_title for w in words):
+        if _interest_re(field).search(hay_title):
             hits.append((field, 2))
-        elif any(w in hay_body for w in words):
+        elif _interest_re(field).search(hay_body):
             hits.append((field, 1))
     return hits
 
 
+_INTEREST_RES = {}
+
+
+def _interest_re(field):
+    """A field's words, each anchored to the start of a word.
+
+    Plain substring matching read "opportunity" and "community" as Unity and
+    "promotion" as motion, which scored every biotech lab co-op in Vancouver
+    as creative tech, fit 4, top of the queue. The start is anchored and the
+    end is not, so stems like "prototyp" and "creative techno" still reach
+    "prototyping" and "creative technologist".
+    """
+    if field not in _INTEREST_RES:
+        _INTEREST_RES[field] = re.compile(
+            "|".join(r"(?<!\w)" + re.escape(w) for w in INTERESTS[field]))
+    return _INTEREST_RES[field]
+
+
 FIELD_WORDS = {"creative": "creative tech", "design": "design",
-               "ai": "AI", "software": "software"}
+               "ai": "AI", "software": "software", "game": "game design"}
 
 
 def score(posting, hits, group):
@@ -428,33 +472,61 @@ def score(posting, hits, group):
 
 
 def scan(watchlist, wanted, log):
-    """Walk every board, return normalised postings and which sources failed."""
+    """Walk every board, return normalised postings and which sources failed.
+
+    An internship title is kept, and so is a campus-ambassador or fellowship
+    title (opportunities.title_kind), carrying its kind on the raw row.
+    """
     found, failed = [], []
     for entry in watchlist:
         board = (entry.get("board") or "").lower()
         slug = entry.get("slug")
         company = entry.get("company") or slug
+        if board == MANUAL:
+            # No API to read. Meta, for one, publishes only a JS-rendered careers
+            # site, so the agent opens it in a browser when asked; the morning
+            # run just says so rather than counting it as a board that broke.
+            log("  %-22s no public board - check by hand: %s" % (company, entry.get("url") or ""))
+            continue
         reader = BOARDS.get(board)
         if not reader or not slug:
             failed.append("%s (no %s board)" % (company, board or "?"))
             continue
         try:
             rows = list(reader(company, slug))
-        except (urllib.error.URLError, urllib.error.HTTPError, ValueError, TimeoutError) as exc:
+        except (OSError, http.client.HTTPException, ValueError) as exc:
             # One unreachable board must never sink the run - the user would get an
             # empty list and no way to tell it apart from "nothing is open".
+            # OSError, not just URLError: a socket reset while the body is
+            # being read comes through bare as ConnectionResetError.
             failed.append("%s (%s)" % (company, getattr(exc, "code", None) or type(exc).__name__))
             log("  %-22s unreachable: %s" % (company, exc))
             continue
-        keep = [r for r in rows if is_internship(r["role"])]
-        log("  %-22s %3d open, %2d internships" % (company, len(rows), len(keep)))
+        keep = []
+        for r in rows:
+            # a program title first: "Student Ambassador" also matches the
+            # word "student", and it is a program, not an internship
+            k = opportunities.title_kind(r["role"])
+            if k:
+                r["kind"] = k
+                keep.append(r)
+            elif is_internship(r["role"]):
+                r["kind"] = "internship"
+                keep.append(r)
+        other = len([r for r in keep if r["kind"] != "internship"])
+        log("  %-22s %3d open, %2d internships%s" % (company, len(rows), len(keep) - other,
+                                                    ", %d programs/fellowships" % other if other else ""))
         found.extend(keep)
     return found, failed
 
 
 def to_posting(raw, wanted, seen_ids, grad_year=None):
+    kind = raw.get("kind") or "internship"
     hits = match_interests(raw["role"], raw["body"], wanted)
-    if not hits:
+    # A campus-ambassador program at a company on the watchlist is worth a
+    # look whatever its description says - the company is the reason it is on
+    # the list. Everything else still has to touch one of the user's fields.
+    if not hits and kind != "ambassador":
         return None
     group = classify_location(raw["location"], raw["body"])
     fit, why = score(raw, hits, group)
@@ -468,7 +540,7 @@ def to_posting(raw, wanted, seen_ids, grad_year=None):
     if CLEARANCE_RE.search(raw["body"]):
         # Not a flag, a disqualification: no visa fixes a citizenship rule.
         note = "Requires US citizenship or clearance - you are not eligible for this one."
-    return {
+    out = {
         "id": raw["src_id"],
         "role": raw["role"],
         "company": raw["company"],
@@ -484,6 +556,12 @@ def to_posting(raw, wanted, seen_ids, grad_year=None):
         "fields": [f for f, _ in hits],
         "requirements": requirements(raw["body"]),
     }
+    # Only a non-internship says what it is. An internship row leaves kind
+    # out, as every row did before kinds existed, so the planner page keeps
+    # telling a part-time student job from an internship by itself.
+    if kind != "internship":
+        out["kind"] = kind
+    return out
 
 
 def run(dry_run=False, path=internships.PATH, log=print):
@@ -493,17 +571,19 @@ def run(dry_run=False, path=internships.PATH, log=print):
     grad_year = profile.get("grad_year")
 
     if not watchlist:
+        # programs, clubs and competitions do not need a watchlist, so an
+        # empty one is a note, not the end of the run
         log("Your watchlist is empty. Add companies with:  python3 watchlist.py add \"Company\"\n"
             "or start from the example list:  cp %s %s" % (
                 os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                              "examples", "watchlist.example.json"), WATCHLIST))
-        return {"added": 0, "seen": 0, "failed": []}
 
     log("Scanning %d companies for: %s" % (len(watchlist), ", ".join(sorted(wanted))))
     raw, failed = scan(watchlist, wanted, log)
 
     existing = internships.load(path)
-    known = set(p.get("id") for p in existing["postings"])
+    status_of = {p.get("id"): p.get("status") for p in existing["postings"]}
+    known = set(status_of)
     # Anything the user has already ruled on keeps the user's decision - a rerun must not
     # resurrect something the user passed on as a shiny "New match".
     postings, fresh = [], 0
@@ -519,25 +599,80 @@ def run(dry_run=False, path=internships.PATH, log=print):
             fresh += 1
         postings.append(p)
 
+    # ── programs, mentorships, clubs, competitions ─────────────────────
+    log("Checking programs, clubs and competitions:")
+    try:
+        opp = opportunities.scan(profile, known=status_of, log=log,
+                                 matcher=lambda title, body: match_interests(title, body, wanted))
+    except Exception as exc:  # noqa: BLE001
+        # the boards' results must survive a bug in a newer source
+        log("  programs pass failed: %s" % exc)
+        opp = {"postings": [], "patches": [], "failed": ["programs (%s)" % type(exc).__name__],
+               "by_hand": [], "upcoming": [], "closed": []}
+    failed = failed + opp["failed"]
+    fresh_other = 0
+    others = []
+    for p in opp["postings"]:
+        if p["id"] in known:
+            for k in ("status", "found_at"):
+                p.pop(k, None)
+        else:
+            fresh_other += 1
+        others.append(p)
+
     postings.sort(key=lambda p: (-(p.get("fit") or 0), p.get("company", "")))
+    others.sort(key=lambda p: (p.get("kind") or "", -(p.get("fit") or 0), p.get("company", "")))
+    counts = collections.Counter(opportunities.KIND_WORDS.get(p.get("kind"), "Other").lower() for p in others)
     summary = "Checked %d companies, %d internships matched, %d new." % (
         len(watchlist), len(postings), fresh)
+    if others or opp["upcoming"]:
+        summary += " Also %s open (%d new)%s." % (
+            ", ".join("%d %s%s" % (n, k, "" if n == 1 else ("es" if k.endswith("h") else "s"))
+                      for k, n in sorted(counts.items())) or "nothing else",
+            fresh_other,
+            "; %d opening soon" % len(opp["upcoming"]) if opp["upcoming"] else "")
     log(summary)
+    hand = by_hand(watchlist) + opp["by_hand"]
 
     if dry_run:
         for p in postings[:40]:
             log("  %d/5  %-46s %-22s %s" % (p.get("fit", 0), p["role"][:46],
                                             p["company"][:22], p["location_group"]))
-        return {"added": fresh, "seen": len(postings), "failed": failed}
+        if others:
+            log("Other opportunities:")
+        for p in others:
+            log("  %d/5  %-11s %-40s %-26s %s%s" % (
+                p.get("fit", 0), opportunities.KIND_WORDS.get(p.get("kind"), "?"), p["role"][:40],
+                p["company"][:26], "new" if p["id"] not in known else "known",
+                ("  due " + p["deadline"]) if p.get("deadline") else ""))
+        for u in opp["upcoming"]:
+            log("  opens %s%s  %s %s" % ("usually " if u.get("usually") else "", u.get("opens"),
+                                         u.get("org") or "", u.get("name") or ""))
+        for p in opp["patches"]:
+            log("  page now says %s: %s" % (p.get("page_state"), p["id"]))
+        return {"added": fresh + fresh_other, "seen": len(postings) + len(others), "failed": failed,
+                "by_hand": hand, "upcoming": opp["upcoming"]}
 
     run_row = {
         "id": "r" + dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d%H%M%S"),
         "ran_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "summary": summary,
         "sources_failed": failed,
+        "check_by_hand": hand,
+        # programs whose page names a future window: not postings yet,
+        # because there is nothing to do until they open
+        "upcoming": opp["upcoming"],
     }
-    internships.apply({"postings": postings, "runs": [run_row]}, path)
-    return {"added": fresh, "seen": len(postings), "failed": failed}
+    internships.apply({"postings": postings + others + opp["patches"], "runs": [run_row]}, path)
+    # refresh "what you're looking for" with today's postings; a summary that
+    # fails to build must never cost the run
+    try:
+        import intern_search
+        intern_search.save(path=path)
+    except Exception as e:  # noqa: BLE001
+        log("search summary not refreshed: %s" % e)
+    return {"added": fresh + fresh_other, "seen": len(postings) + len(others), "failed": failed,
+            "by_hand": hand, "upcoming": opp["upcoming"]}
 
 
 def main():
@@ -547,6 +682,10 @@ def main():
     result = run(dry_run=args.dry_run)
     if result["failed"]:
         print("Couldn't reach: " + ", ".join(result["failed"]))
+    hand = result.get("by_hand") or []
+    if hand:
+        print("No public board, check by hand: " + ", ".join(
+            "%s (%s)" % (h["company"], h["url"]) if h["url"] else h["company"] for h in hand))
     return 0
 
 
