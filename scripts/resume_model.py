@@ -26,8 +26,10 @@ SECTIONS = ["EDUCATION", "EXPERIENCE", "SELECTED PROJECTS", "SKILLS & TOOLS"]
 # A dated line starts an entry; the line under it is the organisation.
 DATE_RE = re.compile(
     r"(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\.?\s*\d{4}"
+    # the start of a range that gives its year once: "Sep \u2013 Nov 2026"
+    r"|\b(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)\b\.?(?=\s*[\u2013\u2014-]\s*[A-Z][a-z]+\.?\s+\d{4})"
     r"|\b(?:Spring|Summer|Fall|Autumn|Winter)\b(?:\s+\d{4})?"
-    r"|\b(?:19|20)\d{2}\b|Present|Expected\s+\w+\s+\d{4})", re.I)
+    r"|\b(?:19|20)\d{2}\b|\bPresent\b|Expected\s+\w+\s+\d{4})", re.I)
 # The trailing line of tools under a project, which is a list not a sentence.
 TOOLS_RE = re.compile(r"^[\w+#./ ]+(?: · [\w+#./() ]+){2,}$")
 
@@ -46,6 +48,43 @@ SECTION_NUM_RE = re.compile(r"^\d{1,2}\s+")
 
 def _section_name(line):
     return SECTION_NUM_RE.sub("", line.strip()).upper()
+
+
+SKILL_GROUP_RE = re.compile(r"^(Design|Research|Technical|Languages|AI|Tools)\s+(.*)$", re.I)
+SKILLS_INLINE_RE = re.compile(r"^((?:\d{1,2}\s+)?Skills & Tools)\s+(?=(?:Design|Research|Technical|Languages|AI|Tools)\s)", re.I)
+
+
+def _lines(text):
+    """The text's lines, with "Skills & Tools Design Figma, ..." as the heading and
+    its first group. Read as one line it is no heading, and every skill after it
+    lands inside the last project."""
+    out = []
+    for line in text.splitlines():
+        m = SKILLS_INLINE_RE.match(line.strip())
+        out.extend([m.group(1), line.strip()[m.end():]] if m else [line])
+    return out
+
+
+def _split_items(text):
+    """Split on commas, but not those inside "Adobe Creative Suite (Illustrator, Photoshop)"."""
+    return [x.strip() for x in re.split(r",(?![^()]*\))", text) if x.strip()]
+
+
+# A line this long was wrapped by the page edge, so the next one continues it.
+WRAPPED_AT = 90
+
+
+def _continues(prev, line, sentences):
+    """Is this line the rest of the bullet above it?"""
+    prev = prev.rstrip()
+    if line[0].islower() or prev.endswith((",", "-", ";")):
+        return True
+    return sentences and len(prev) >= WRAPPED_AT and not prev.endswith((".", "!", "?", ":"))
+
+
+def _join(prev, line):
+    # "one-" + "tap" is one word that the page edge broke
+    return prev + line if re.search(r"\w-$", prev) else prev + " " + line
 
 
 def _split_sections(lines):
@@ -106,6 +145,8 @@ def _entries(lines, kind="experience"):
     to lead with and which to cut, which is entry-level.
     """
     entries, cur = [], None
+    # only a résumé that ends its bullets with full stops tells us where one ends
+    sentences = any(l.rstrip().endswith(".") for l in lines)
     for line in lines:
         stripped = line.strip()
         if not stripped:
@@ -129,8 +170,8 @@ def _entries(lines, kind="experience"):
         elif _looks_like_tags(stripped, cur):
             # a designed résumé sets tools as space-separated chips, no " · "
             cur["tools"] = stripped
-        elif cur["body"] and (stripped[0].islower() or cur["body"][-1].rstrip().endswith((",", "-", ";"))):
-            cur["body"][-1] += " " + stripped
+        elif cur["body"] and _continues(cur["body"][-1], stripped, sentences):
+            cur["body"][-1] = _join(cur["body"][-1], stripped)
         else:
             cur["body"].append(stripped)
     if cur:
@@ -140,7 +181,7 @@ def _entries(lines, kind="experience"):
 
 def parse(text=None):
     text = text if text is not None else load_text()
-    lines = text.splitlines()
+    lines = _lines(text)
     sec = _split_sections(lines)
 
     header = [l.strip() for l in sec.get("HEADER", []) if l.strip()]
@@ -149,13 +190,14 @@ def parse(text=None):
         s = line.strip()
         if not s:
             continue
-        m = re.match(r"^(Design|Research|Technical|Languages|AI|Tools)\s+(.*)$", s, re.I)
+        m = SKILL_GROUP_RE.match(s)
         if m:
             label = m.group(1)
             label = "AI" if label.upper() == "AI" else label.capitalize()
-            skills[label] = [x.strip() for x in m.group(2).split(",") if x.strip()]
+            skills[label] = m.group(2)
         elif skills:
-            skills[list(skills)[-1]][-1] += " " + s
+            skills[list(skills)[-1]] += " " + s
+    skills = {k: _split_items(v) for k, v in skills.items()}
 
     # a designed masthead spreads contact over several lines (portfolio link,
     # email and phone, LinkedIn and city) with a one-line summary before them
@@ -184,7 +226,7 @@ def check(text=None):
     worse than no parser, and it would never announce itself.
     """
     text = text if text is not None else load_text()
-    src = [l.strip() for l in text.splitlines()
+    src = [l.strip() for l in _lines(text)
            if l.strip() and _section_name(l) not in SECTIONS and l.strip() != "PORTFOLIO"]
     r = parse(text)
     got = " ".join(
@@ -198,6 +240,9 @@ def check(text=None):
         words = re.findall(r"\w+", line.lower())
         if words and not all(w in got_words for w in words[:6]):
             missing.append(line[:70])
+    # the words can all survive in the wrong place, so check the section too
+    if re.search(r"^(?:\d{1,2}\s+)?Skills & Tools\b", text, re.I | re.M) and not r["skills"]:
+        missing.append("SKILLS & TOOLS (no skills were read)")
     return missing
 
 

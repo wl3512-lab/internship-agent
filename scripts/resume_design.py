@@ -28,7 +28,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import config
 
-DATE_RX = re.compile(r"\s*(Expected\s+\w+\s+\d{4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\.?\s+\d{4})\s*$")
+DATE_RX = re.compile(r"\s*((?:(?:Major |Cumulative )?GPA \d\.\d+\s*·\s*)?(?:Expected\s+\w+\s+\d{4}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\w*\.?\s+\d{4}))\s*$")
 
 
 def design_path(profile=None):
