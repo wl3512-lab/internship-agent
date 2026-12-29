@@ -32,6 +32,7 @@ import internships
 import config
 import intern_odds as odds
 import cover_model
+import resume_ats
 import resume_model
 import intern_tailor
 
@@ -137,10 +138,14 @@ def build(posting_id, path=internships.PATH, keep_titles=()):
     if not posting:
         return None, "no posting %s" % posting_id
 
-    resume = resume_model.parse()
+    try:
+        ats = resume_ats.path()
+        resume = resume_ats.parse(ats) if ats else resume_model.parse()
+    except ValueError as exc:
+        return None, str(exc)
     if not resume.get("projects"):
         return None, "no résumé ingested - run intern_profile.py first"
-    if resume_model.check():
+    if not ats and resume_model.check():
         return None, "the résumé parse is losing lines; fix that before tailoring"
 
     profile = odds.load_profile()
@@ -167,8 +172,10 @@ def build(posting_id, path=internships.PATH, keep_titles=()):
 
     matched = [p for p in projects if p["score"] > 0]
     keep = matched[:KEEP_AT_MOST]
-    if len(keep) < KEEP_AT_LEAST:
-        keep = projects[:KEEP_AT_LEAST]
+    # the ATS file is one short page already, so there is no room to win by cutting
+    least = KEEP_AT_MOST if ats else KEEP_AT_LEAST
+    if len(keep) < least:
+        keep = projects[:least]
     elif len(keep) < KEEP_AT_MOST:
         # room left on the page, so fill it by the user's own ordering rather than
         # leaving a short résumé - a gap reads as having less to show
@@ -239,6 +246,8 @@ p.body { margin: 0 0 1.5pt; }
 
 
 def render_html(plan):
+    if "contact_lines" in plan["resume"]:   # read from the user's ATS file, so printed like it
+        return resume_ats.render(plan)
     # the user's own designed layout, when the profile points at one
     import resume_design
     design = resume_design.design_path()
@@ -468,7 +477,7 @@ def page_count(path):
         return None
 
 
-def run(posting_id, want_pdf=True, path=internships.PATH, keep_titles=()):
+def run(posting_id, want_pdf=True, path=internships.PATH, keep_titles=(), letter_too=True):
     plan, err = build(posting_id, path, keep_titles)
     if err:
         return {"error": err}
@@ -502,13 +511,16 @@ def run(posting_id, want_pdf=True, path=internships.PATH, keep_titles=()):
     # Written for this posting (cover_writer); the reordered-template letter
     # is only the fallback when the model is unavailable.
     written = {}
-    try:
-        import intern_cover
-        written = intern_cover.write(plan["posting"]["id"])
-    except Exception as exc:
-        written = {"error": str(exc)[:120]}
+    if letter_too:
+        try:
+            import intern_cover
+            written = intern_cover.write(plan["posting"]["id"])
+        except Exception as exc:
+            written = {"error": str(exc)[:120]}
     letter = None
-    if written.get("error"):
+    if not letter_too:
+        pass   # the letter already in the folder stays as it is
+    elif written.get("error"):
         letter = cover_letter(plan)
         md = os.path.join(folder, "cover-letter.md")
         if letter and not finished_letter(md):
@@ -544,9 +556,10 @@ def main():
     ap.add_argument("--keep", action="append", default=[], metavar="PROJECT",
                     help="keep this project even if it names none of their skills "
                          "(part of its title; repeatable)")
+    ap.add_argument("--resume-only", action="store_true", help="leave the cover letter alone (calls no model)")
     args = ap.parse_args()
     import json
-    r = run(args.posting_id, want_pdf=not args.no_pdf, keep_titles=args.keep)
+    r = run(args.posting_id, want_pdf=not args.no_pdf, keep_titles=args.keep, letter_too=not args.resume_only)
     print(json.dumps(r, indent=1))
     return 1 if r.get("error") else 0
 
