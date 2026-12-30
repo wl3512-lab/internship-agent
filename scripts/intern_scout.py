@@ -432,7 +432,7 @@ FIELD_WORDS = {"creative": "creative tech", "design": "design",
                "ai": "AI", "software": "software", "game": "game design"}
 
 
-def score(posting, hits, group):
+def score(posting, hits, group, profile=None):
     """1-5, and a sentence saying why.
 
     The number on its own is not actionable - 3/5 tells the user nothing about
@@ -456,15 +456,24 @@ def score(posting, hits, group):
     else:
         what = "Worth a look"
 
-    tier = next((t for t in config.places() if t["group"] == group), None)
-    if tier:
+    profile = profile if profile is not None else config.load_profile()
+    # profile["location_open"] = ["us", "canada"]: the user will go anywhere in
+    # those countries, so no city there outranks another.
+    anywhere = profile.get("location_open") or []
+    tier = next((t for t in config.places(profile) if t["group"] == group), None)
+    if tier and anywhere:
+        s += 1
+        where = tier.get("note") or "in %s" % tier.get("label", group)
+    elif tier:
         s += int(tier.get("bonus", 2 if tier["rank"] == 0 else 1))
         where = tier.get("note") or "in %s" % tier.get("label", group)
     elif group == "remote_global":
         s += 1
         where = "and remote"
     elif group in ("us", "remote_us"):
-        where = "and US-based" if config.works_in_us() else "but US-based, so check sponsorship"
+        if "us" in anywhere:
+            s += 1
+        where = "and US-based" if config.works_in_us(profile) else "but US-based, so check sponsorship"
     else:
         where = "but outside the places you said you can work"
 

@@ -107,6 +107,15 @@ class TestScore(unittest.TestCase):
         self.assertGreater(ca, us)
         self.assertIn("US-based", why)
 
+    def test_an_open_to_anywhere_profile_scores_every_us_and_canadian_place_the_same(self):
+        prof = dict(scout.config.load_profile(), location_open=["us", "canada"])
+        got = {g: scout.score(None, [("design", 2)], g, profile=prof)[0]
+               for g in ("vancouver", "canada", "us", "remote_us", "remote_global")}
+        self.assertEqual(set(got.values()), {4}, got)
+        n, why = scout.score(None, [("design", 2)], "other", profile=prof)
+        self.assertEqual(n, 3)
+        self.assertIn("outside", why)
+
     def test_reason_is_a_sentence(self):
         _, why = scout.score(None, [("design", 2)], "vancouver")
         self.assertTrue(why[0].isupper() and why.endswith("."), why)
