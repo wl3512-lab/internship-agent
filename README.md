@@ -11,6 +11,12 @@ Built by a student for her own search, then generalised so it works for anyone.
 
 - **Finds postings** on company job boards (Greenhouse, Lever, Ashby) from a
   watchlist you control, and in Handshake and LinkedIn alert emails.
+- **Finds more than internships**: campus ambassador programs, mentorships
+  and fellowships, competitions and grants, from a checked list of program
+  pages (`data/programs.json`) it reads each run to see which are open; and,
+  for a school with a public club directory (NYU's is built in), clubs whose
+  own page asks for a designer, each with a one-line introduction written
+  from your profile. Every posting carries a `kind`, so a planner can filter.
 - **Ranks them for you**: your fields, where you can legally work, where you
   want to live, your class year (it flags "rising senior only" instead of
   hiding it), and on-campus jobs at your school scored on their own terms.
@@ -19,6 +25,10 @@ Built by a student for her own search, then generalised so it works for anyone.
   deeper tailoring it works with the
   [resume-tailoring skill](https://github.com/varunr89/resume-tailoring-skill),
   and any reworded line is shown to you next to the original before it goes in.
+- **Checks what an ATS sees** in every tailored PDF: real fonts, standard
+  sections, month dates, the job title, and which of the posting's terms are
+  on the page in its words, which you have in other words, which you wrote
+  elsewhere, and which you have never claimed (it asks, never adds).
 - **Fills application forms** in a visible browser, uploads the tailored PDF,
   and stops. It never answers a legal or demographic question you have not
   answered yourself.
@@ -65,6 +75,8 @@ Everything stays on your machine, in `~/.internship-agent/` (override with
 profile.json       who you are - written by /internship-setup
 tracker.json       postings, questions for you, notes, runs
 watchlist.json     companies and their job boards
+programs.json      optional: your own program pages, or {"id": ..., "off": true}
+                   to switch off one from the bundled data/programs.json
 applications/      one folder of drafts per posting (résumé, cover letter, paste pack)
 ```
 
@@ -88,12 +100,22 @@ internships.apply({"asks": [{"id": ask_id, "answer": "Yes", "status": "answered"
 Record shapes:
 
 ```
-posting  {id, role, company, url, apply_url, location, location_group, fit, fit_reasons,
-          eligibility_note, materials:[{label,url,note}], deadline, found_at, status}
+posting  {id, kind, role, company, url, apply_url, location, location_group, fit,
+          fit_reasons, eligibility_note, materials:[{label,url,note}], deadline,
+          found_at, status, next_step, next_due}
+          programs and clubs add: form, page_state, evidence, checked_at,
+          pitch, summary
 ask      {id, question, why, posting_id, answer, status, answered_at}
 note     {id, text, status, reply, created_at}
-run      {id, ran_at, summary, sources_failed:[]}
+run      {id, ran_at, summary, sources_failed:[], check_by_hand:[], upcoming:[]}
 ```
+
+`kind` is one of `internship` (also what a record without one is), `job`
+(part-time, on campus), `ambassador`, `mentorship`, `competition` or `club`.
+What gets prepared follows it: a résumé and maybe a letter for a job, the
+form's own questions for a program or mentorship, a reading of the brief for
+a competition (never the entry), and for a club nothing beyond the one-line
+pitch. Nothing of any kind is submitted for you.
 
 `status` is one of `new`, `needs_info`, `ready`, `submitted`, `interview`,
 `offer`, `rejected`, `skipped`, `closed`. Writes marked `by_user: True` (the
@@ -107,6 +129,21 @@ launchd:
 python3 scripts/intern_scout.py && python3 scripts/intern_mail.py && python3 scripts/intern_report.py
 ```
 
+### The planner page
+
+`ui/internships.js` and `ui/internships.css` are the Internships page and the
+résumé chat from the Today planner: the five sections (Needs you, Ready to
+send, Applied, Every posting, Notes, Log), "I submitted it" on every posting,
+and a docked chat that tailors a résumé to one job. The planner loads them from
+this clone, the same way its Python imports `scripts/`, so a pull updates both.
+They expect the planner's state server on `127.0.0.1:8765` (`/internships`,
+`/internships/chat`, `/internships/fill`, `/internships/run`); without it the
+page shows the last copy it cached and says so.
+
+The **Looking for** tab reads `profile.search` from the tracker, which
+`scripts/intern_search.py --save` writes (the scout does it after every run).
+Run it without `--save` to print the same summary in a terminal.
+
 ## Scripts
 
 | | |
@@ -114,16 +151,35 @@ python3 scripts/intern_scout.py && python3 scripts/intern_mail.py && python3 scr
 | `intern_profile.py` | ingest a résumé, set and check profile fields |
 | `watchlist.py` | add a company; finds and verifies its job board |
 | `intern_scout.py` | scan the watchlist's boards, rank, write the tracker |
+| `opportunities.py` | the scout's second pass: program pages, a school's opportunities board and club directory |
 | `intern_mail.py` | read Handshake and LinkedIn alert emails |
 | `intern_agent.py` | status, queue, notes, stale follow-ups |
 | `intern_odds.py` | how realistic a posting is for you, and why |
 | `intern_tailor.py` | a posting's brief; attach drafts and questions |
 | `resume_tailor.py` | reorder-only résumé and cover letter per posting |
-| `intern_render.py` | print a drafts folder's HTML to PDF |
+| `intern_render.py` | print a drafts folder's HTML to PDF, then run the ATS check |
+| `resume_check.py` | what an ATS sees: fonts, sections, dates, the posting's keywords in its own words |
+| `pdf_fonts.py` | swap variable web fonts for static ones before printing (no Type3) |
 | `intern_apply.py` | check and plan a form fill from the form's own schema |
 | `intern_fill.py` | fill it in a visible browser; stops before submit |
 | `intern_add.py` | add a posting you pasted in |
 | `intern_report.py` | the daily report |
+| `intern_ceo.py` | a short "how should I position myself / who is the right person" email to the CEO, as a draft |
+
+### CEO guidance email
+
+```bash
+python3 scripts/intern_ceo.py <posting id>            # writes <posting folder>/ceo-email.md
+python3 scripts/intern_ceo.py --submitted             # every submitted/ready posting with none yet
+python3 scripts/intern_ceo.py <id> --gmail-draft      # also a Gmail draft with resume.pdf (never sent)
+```
+
+The CEO comes from the posting's `research.md` (made first if missing). The
+address is used only if a public source shows it; otherwise To is empty, the
+draft says "needs address", and LinkedIn and the company's general contact are
+listed. Every name, number and quote is checked against the research and your
+profile. It also adds a `ceo_guidance` draft to `outreach.json`. Nothing is
+ever sent by this script.
 
 ## Limits, honestly
 

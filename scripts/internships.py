@@ -11,13 +11,27 @@ upsert keyed by id, so a scout run landing in the same second as a status
 change cannot roll it back. Fields the caller does not mention are left alone.
 
 Record shapes (also documented in the README, keep them in step):
-  posting  {id, role, company, url, apply_url, location, location_group,
+  posting  {id, kind, role, company, url, apply_url, location, location_group,
             term, fit, fit_reasons, eligibility_note, how_to_apply,
             materials:[{label,url,note}], deadline, found_at, status,
-            updated_at, submitted_at}
+            updated_at, submitted_at, next_step, next_due}
+           kind: internship | job | ambassador | mentorship | competition
+           | club; missing means internship (every record before kinds).
+           next_step/next_due: what the company asked for after applying
+           (an assessment, an interview) and when it expires, ISO time
+           Programs and clubs also carry (opportunities.py):
+           form (true when there is an application form to draft answers
+           for), page_state (open | closed | upcoming), evidence (the
+           sentence on the page that said so), checked_at, pitch and
+           summary (clubs: a one-line introduction and what the club is).
   ask      {id, question, why, posting_id, answer, status, answered_at}
   note     {id, text, status, reply, created_at}
-  run      {id, ran_at, summary, sources_failed:[]}
+  run      {id, ran_at, summary, sources_failed:[], check_by_hand:[],
+            upcoming:[{id, name, org, kind, url, opens, usually, deadline}]}
+           (upcoming: programs whose page names a future window)
+
+Nothing in this file, or anywhere in the agent, submits anything. The scout
+finds, the daily agent prepares, and the user sends.
 """
 
 import json
@@ -119,6 +133,21 @@ def _upsert(existing, incoming):
 # The user's verdicts. Once a posting is here, only the user moves it back.
 DECIDED = {"submitted", "interview", "offer", "rejected", "skipped", "closed"}
 OPEN = {"new", "needs_info", "ready"}
+
+# What a posting is. Kept here, next to the statuses, because every reader of
+# the tracker needs the default: records written before kinds existed have no
+# kind, and they are all internships. The names are the planner page's (its
+# kind filter reads them as they are): "job" is a part-time student job, which
+# the page tells apart from an internship by itself, and "ambassador" is a
+# campus ambassador or student program. Internships and jobs are the kinds the
+# résumé machinery (odds, résumé tailoring, the form filler) was built for.
+KINDS = ("internship", "job", "ambassador", "mentorship", "competition", "club")
+JOB_KINDS = ("internship", "job")
+
+
+def kind_of(posting):
+    k = (posting or {}).get("kind")
+    return k if k in KINDS else "internship"
 
 
 def _guard(data, body):
